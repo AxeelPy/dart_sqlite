@@ -1,44 +1,47 @@
-import 'dart:convert';
-
 import 'package:dart_sqldb/dart_sqldb.dart';
+import 'package:example/database/domain/driver.dart';
 import 'package:example/database/domain/person.dart';
 import 'package:example/database/tables/driver_table.dart';
+
+final iPerson = _IPerson();
 
 /// Person Database Table
 /// 
 /// See [Person] model for more info
-class IPerson extends DBTable<Person> {
+class _IPerson extends DBTable<Person> {
   
   final id = DBTableField("id", types: [FieldAttrs.primary, FieldAttrs.integer]);
   final name = DBTableField("name", types: [FieldAttrs.string, FieldAttrs.notNull]);
 
-  /// The input of [DBTableField.encoder] will be of type [List<DateTime>], so should the output of [DBTableField.decoder] be.
+  /// The input of [DBTableField.encoder] will be of type [List<String>], so should the output of [DBTableField.decoder] be.
   /// ```
   ///           encoder | decoder
   ///        ----------------------
-  ///  input |    T     | String  |
-  /// output |  String  |    T    |
+  ///  input |    T     | dynamic |
+  /// output |  dynamic |    T    |
   ///        ----------------------
   /// ```
-  /// NOTE: Since your output is [T], directly [Person.fromJson] would fail, since it'll expect a [List<dynamic>], check the solution in `person.dart`.
-  /// This only occurs in JSON fields, other fields aren't subject to this weird behaviour
-  final crashHistory = DBTableField<List<DateTime>>(
+  /// NOTE: [Person.toJson] already produces a `List<String>`, for that reason we don't work with a datetime here. Allthough it is valid to have datetime objects,
+  /// the encoder has to take in the values from [Person.toJson], and equally, [Person.fromJson] has to be able to take the values from the decoder. It's important to keep
+  /// those symmetric relationships to avoid unexpected behaviour
+  final crashHistory = DBTableField(
     "crashHistory", 
     types: [FieldAttrs.list],
-    encoder: (value) => jsonEncode(value),
-    decoder: (value) => (jsonDecode(value) as List).map((elem) => DateTime.parse(elem)).toList()
   );
 
-  final gender = DBTableField<Gender>(
+  /// An enum becomes its name when calling [toJson]
+  final gender = DBTableField(
     "gender", 
-    types: [FieldAttrs.object], 
-    decoder: (value) => Gender.values[int.parse(value.toString())]
+    types: [FieldAttrs.enumerator], 
   );
 
-  final driver = DBTableField<Person>(
+  /// Usage of a foreign key. Note the convention, 'idMyModel', this is necessary for the foreign key to work as expected.\
+  /// Also note that the name of the field should be the same as of the attribute being references, in this case `idDriver`.\
+  /// If you don't specify an [fkEncoder], the table will try to call [.toJson()] to serialize the object.
+  final driver = DBTableField<Driver>(
     "idDriver", 
     types: [FieldAttrs.foreignKey, FieldAttrs.notNull],
-    ptr: DBPtr(IDriver(), IDriver().idDriver)
+    ptr: DBPtr(iDriver, iDriver.idDriver),
   );
   
   @override

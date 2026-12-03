@@ -33,8 +33,8 @@ class AandB {
 
 class AandBTable extends DBTable {
   
-  final idBValue = DBTableField("idBValue", types: [.foreignKey, .integer], ptr: DBPtr(BTable(), BTable().idB));
-  final idAValue = DBTableField("idAValue", types: [.foreignKey, .integer], ptr: DBPtr(ATable(), ATable().idA));
+  final idBValue = DBTableField("idBValue", types: [.foreignKey], ptr: DBPtr(BTable(), BTable().idB));
+  final idAValue = DBTableField("idAValue", types: [.foreignKey], ptr: DBPtr(ATable(), ATable().idA));
 
   @override
   get fields => [
@@ -54,7 +54,7 @@ class AandBTable extends DBTable {
 class ATable extends DBTable {
 
   final idA = DBTableField("idA", types: [.integer, .primary]);
-  final idBValue = DBTableField("idBValue", types: [.foreignKey, .integer], ptr: DBPtr(BTable(), BTable().idB));
+  final idBValue = DBTableField("idBValue", types: [.foreignKey], ptr: DBPtr(BTable(), BTable().idB));
 
   @override
   get fields => [

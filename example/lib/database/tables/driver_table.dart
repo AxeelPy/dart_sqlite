@@ -1,16 +1,18 @@
 import 'package:dart_sqldb/dart_sqldb.dart';
 import 'package:example/database/domain/driver.dart';
 import 'package:example/database/domain/municipality.dart';
-import 'package:example/database/tables/municipality.dart';
+import 'package:example/database/tables/municipality_table.dart';
 
-class IDriver extends DBTable<Driver> {
+final iDriver = _IDriver();
+
+class _IDriver extends DBTable<Driver> {
   final idDriver = DBTableField("idDriver", types: [FieldAttrs.primary, FieldAttrs.integer]);
   final licensePlate = DBTableField("licensePlate", types: [FieldAttrs.string, FieldAttrs.notNull]);
   final hasRegistry = DBTableField("hasRegistry", types: [FieldAttrs.boolean, FieldAttrs.notNull]);
   
   final municipality = DBTableField<Municipality>("idMunicipality", 
     types: [FieldAttrs.foreignKey, FieldAttrs.notNull],
-    ptr: DBPtr(IMunicipality(), IMunicipality().id)
+    ptr: DBPtr(iMunicipality, iMunicipality.id),
   );
   
   @override

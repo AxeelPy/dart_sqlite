@@ -3,7 +3,7 @@ import 'package:example/database/domain/driver.dart';
 import 'package:example/database/domain/municipality.dart';
 import 'package:example/database/domain/person.dart';
 import 'package:example/database/tables/driver_table.dart';
-import 'package:example/database/tables/municipality.dart';
+import 'package:example/database/tables/municipality_table.dart';
 import 'package:example/database/tables/person_table.dart';
 import 'package:example/database/tables/wrong_table_usage.dart';
 import 'package:flutter/material.dart';
@@ -51,9 +51,9 @@ enum Show { people, drivers, none }
 
 void main() async {
   Tables.registerTables([
-    IMunicipality(),
-    IDriver(),
-    IPerson(),
+    iMunicipality,
+    iDriver,
+    iPerson,
     ATable(),
     BTable(),
     AandBTable(),
@@ -108,14 +108,14 @@ class _MyHomePageState extends State<MyHomePage> {
             ElevatedButton(
               onPressed: () async {
                 for (final municipality in mockMunicipalities) {
-                  await IMunicipality().insert(municipality.toJson());
+                  await iMunicipality.insert(municipality.toJson());
                 }
               },
               child: Text("Añadir municipalities"),
             ),
             ElevatedButton(
               onPressed: () async {
-                await IPerson().bulkInsert(
+                await iPerson.bulkInsert(
                   [
                     for (final person in mockPeople)
                     person.toJson()
@@ -127,14 +127,14 @@ class _MyHomePageState extends State<MyHomePage> {
             ElevatedButton(
               onPressed: () async {
                 for (final driver in mockDrivers) {
-                  await IDriver().insert(driver.toJson());
+                  await iDriver.insert(driver.toJson());
                 }
               },
               child: Text("Añadir drivers"),
             ),
             ElevatedButton(
               onPressed: () async {
-                people = await IPerson().query();
+                people = await iPerson.query();
                 setState(() {
                   show = Show.people;
                 });
@@ -143,7 +143,7 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
             ElevatedButton(
               onPressed: () async {
-                drivers = await IDriver().query();
+                drivers = await iDriver.query();
                 setState(() {
                   show = Show.drivers;
                 });

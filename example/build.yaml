@@ -1,0 +1,9 @@
+# This is unnecessary in the end xd
+# https://stackoverflow.com/questions/53458535/flutter-json-serializable-tojson-does-not-work-properly
+# targets:
+#   $default:
+#     builders:
+#       json_serializable:
+#         options:
+#           any_map: true
+#           explicit_to_json: true
