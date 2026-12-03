@@ -14,6 +14,7 @@ enum FieldAttrs<T> {
   primary,
   boolean,
   datetime,
+  enumerator,
   /// Input for this type should be [Map] and the model 
   /// needs the [fromJson] method, as well as encode it before sending it
   object,
@@ -26,7 +27,7 @@ enum FieldAttrs<T> {
   notNull;
 
   static List<FieldAttrs> get dataTypes => [
-    string, double, integer, boolean, datetime, object, map, list
+    string, double, integer, boolean, datetime, object, map, list, enumerator
   ];
 
   T parseField(T data) {
@@ -48,6 +49,7 @@ enum FieldAttrs<T> {
         return "REAL";
       case FieldAttrs.integer:
       case FieldAttrs.foreignKey:
+      case FieldAttrs.enumerator:
         return "INTEGER";
       case FieldAttrs.primary:
         return "PRIMARY KEY";
@@ -75,13 +77,25 @@ sealed class DB {
 
   static late Database _database;
 
-  static String? _validateField(DBTableField field) {
-    // if (field.isForeignKey && field.name.substring(field.name.length - 4, field.name.length) != "_ptr") return "a foreign key field needs to end with _ptr";
-    if (field.isForeignKey && field.name.substring(0, 2) != "id") return "a foreign key field needs to start with id, since we reference an id (for freezed fromJson compat)";
+  static void _validateField(DBTable table, DBTableField field) {
 
-    if (field.isForeignKey && field.ptr == null) return "If field is a foreign key, you have to specify a pointer";
-    
-    return null;
+    final fieldName = "Field ${field.name} in table ${table.tableName}";
+
+    final conditions = [
+      (!field.isForeignKey || field.name.startsWith("id"), "$fieldName is a foreign key but doesn't start with 'id'. Please rename the field using this convention."),
+      (!field.isForeignKey || field.ptr != null, "$fieldName is foreign key but is missing a 'ptr' attribute."),
+      (field.isForeignKey || field.types.any((e) => FieldAttrs.dataTypes.contains(e)), "$fieldName is missing a type attribute. You can add to types any type in 'FieldAttrs.dataTypes' to solve this."),
+      (!field.isForeignKey || !field.types.any((e) => FieldAttrs.dataTypes.contains(e)), "$fieldName is a foreign key and contains a datatype. This is unnecessary since its inferred."),
+      (!field.isForeignKey || (field.ptr?.attribute.types.any((e) => e == .unique || e == .primary) ?? false), "$fieldName is a foreign key but pointer field isn't unique. Try to make the field ${field.ptr?.attribute.name} in table ${field.ptr?.table.tableName} either unique or use a primary field."),
+      (field.isForeignKey || field._genericType == dynamic, "$fieldName has incorrectly placed generic parameters. A foreign field needs a generic parameter that is the model it's parsing, but a normal field should not have a type parameter, it can mess with encoding/decoding.")
+    ];
+
+    for (final (cond, errorMsg) in conditions) {
+      if (!cond) {
+        throw DBInvalidFieldException(errorMsg);
+      }
+    }
+
   }
 
   /// Should be called when creating app, after registering tables
@@ -109,24 +123,15 @@ sealed class DB {
         }
 
         for (DBTable table in Tables.values) {
-          String exec = "CREATE TABLE ${table.tableName}(";
+          String exec = "CREATE TABLE IF NOT EXISTS ${table.tableName}(";
           String fields = "";
           String foreignKeys = "";
 
           for (DBTableField field in table.fields) {
-            
-            if (field.abstract) continue;
-
-            if (field.isForeignKey && !table.fields.any((elem) => elem.name == field.foreignFieldName)) {
-              table.fields.add(
-                DBTableField(field.foreignFieldName!, types: [FieldAttrs.object], abstract: true)
-              );
-            }
-
-            _validateField(field);
+            _validateField(table, field);
 
             exec += "${field.getSqlField()},";
-            if (field.ptr != null) {
+            if (field.isForeignKey) {
               foreignKeys += "${field.getForeignKey()!},";
             }
           }
@@ -134,13 +139,9 @@ sealed class DB {
 
           // Remove trailing comma and add ending parenthesis
           exec = "${exec.substring(0, exec.length - 1)})";
-          logger.d("sql creation command: $exec");
+          // logger.d("sql creation command: $exec");
 
-          try {
-            await db.execute(exec);
-          } on DatabaseException catch (e) {
-            continue;
-          }
+          await db.execute(exec);
         }
       },
 

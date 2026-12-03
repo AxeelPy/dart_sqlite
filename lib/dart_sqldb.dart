@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dart_sqldb/src/domain/db_rgy_entry.dart';
-import 'package:dart_sqldb/src/logger.dart';
+import 'package:dart_sqldb/src/domain/logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -14,6 +14,7 @@ part 'src/domain/db_ptr.dart';
 part 'src/domain/db_table.dart';
 part 'src/domain/db_table_field.dart';
 part 'src/domain/db_filters.dart';
+part 'src/domain/db_exceptions.dart';
 part 'src/db.dart';
 part 'src/db_registry.dart';
 

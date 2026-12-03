@@ -1,17 +1,19 @@
+part of '../../dart_sqldb.dart';
 
+class DBException implements Exception {
+  final String message;
+  final int code;
 
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-
-class DBClosedException extends DatabaseException {
-  DBClosedException(super.message);
-
-  @override
-  int? getResultCode() {
-    return 0;
-  }
+  DBException(this.message, this.code);
 
   @override
-  Object? get result => throw UnimplementedError();
+  String toString() => "DBException - $message";
+}
 
+class DBClosedException extends DBException {
+  DBClosedException(String message) : super(message, 1);
+}
 
+class DBInvalidFieldException extends DBException {
+  DBInvalidFieldException(String message) : super(message, 2);
 }

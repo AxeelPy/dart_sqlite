@@ -1,6 +1,24 @@
 part of '../../dart_sqldb.dart';
 
 abstract class DBTable<T> {
+
+  static final Object _parsePathKey = Object();
+
+  String _parseIdentity(Map<String, Object?> row) {
+    final primaryField = fields
+        .where((field) => field.types.contains(FieldAttrs.primary))
+        .firstOrNull;
+
+    if (primaryField != null && row[primaryField.name] != null) {
+      return '$tableName.${primaryField.name}=${row[primaryField.name]}';
+    }
+
+    // Fallback for tables without a primary key.
+    final entries = row.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    return '$tableName:${entries.map((e) => '${e.key}=${e.value}').join(',')}';
+  }
+
   /// How much time the DB has been doing operations, in ms
   static double timeRunning = 0;
   static int queries = 0;
@@ -24,9 +42,9 @@ abstract class DBTable<T> {
   /// Used internally to parse query results directly when calling .query
   /// 
   /// Can be simply `fromJson` factory constructor of model
-  FutureOr<T> Function(Map<String, Object?> json) get modelFromJson ;
+  FutureOr<T> Function(Map<String, Object?> json) get modelFromJson;
 
-  const DBTable();
+  DBTable();
 
   Future<List<Map<String, Object?>>> Function(String table, {
     bool? distinct, 
@@ -35,51 +53,31 @@ abstract class DBTable<T> {
     List<Object?>? whereArgs
   }) get _query => DB.database.query;
 
-  /// This method takes a raw result from a query to this specific [DBTable] and parses the results to the given objects
-  /// 
-  /// It also resolves any relations (foreign keys), these are NOT loaded lazily
+  /// Calls [_decodeQuery] and [modelFromJson] on a list of entries and returns the results
   Future<List<T>> _modelsFromQueryResult(List<Map<String, Object?>> entries) async {
 
-    Future<void> resolveForeignField(DBTableField field, Object? ptrValue, Map<String, dynamic> activeMapReference) async {
-        
-        if (!field.isForeignKey) return;
-
-        assert(field.ptr != null, "DBTableField.ptr cannot be null if field is a foreign_key");
-        final ptrResult = await field.ptr!.table._queryWithRawResult(
-          where: [
-            field.ptr!.attribute.equalTo(ptrValue)
-          ]
-        );
-
-        final ptrResultValue = ptrResult.isEmpty ? null : ptrResult.first;
-
-        final ptrDecodedEntry = ptrResult.isEmpty ? null : field.ptr!.table._decodeQuery(ptrResult.first);
-        activeMapReference.addAll({field.foreignFieldName!: ptrDecodedEntry});
-
-        if (ptrResultValue != null) {
-          for (final field in field.ptr!.table.fields) {
-            Object? value = ptrResultValue[field.name];
-
-            await resolveForeignField(field, value, ptrDecodedEntry!);
-          }
-        }        
-    }
-
     final List<T> results = [];
-    
+
+    final path = Zone.current[_parsePathKey] as List<String>? ?? const [];
+
     for (Map<String, Object?> entry in entries) {
-      entry = _decodeQuery(entry);
+      entry = await _decodeQuery(entry);
 
-      final Map<String, dynamic> t = {};
+      final identity = _parseIdentity(entry);
+      final cycleStart = path.indexOf(identity);
 
-      for (final field in fields) {
-
-        Object? value = entry[field.name];
-        await resolveForeignField(field, value, t);
-        
-        t.addAll({field.name: value});
+      if (cycleStart != -1) {
+        final cycle = [...path.sublist(cycleStart), identity];
+        throw StateError('Circular querying detected: ${cycle.join(' -> ')}');
       }
-      results.add(await modelFromJson(t));
+
+      final nextPath = List<String>.unmodifiable([...path, identity]);
+      results.add(await runZoned<FutureOr<T>>(
+        () => modelFromJson(entry),
+        zoneValues: {_parsePathKey: nextPath},
+      ));
+
+      results.add(await modelFromJson(entry));
     }
     return results;
   }
@@ -130,13 +128,7 @@ abstract class DBTable<T> {
     bool existOk = true,
   }) async {
 
-    // Remove any unrelated keys
-    for (final key in Map.from(values).keys) {
-      if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
-        // logger.w("Key $key is being removed from insert");
-        values.remove(key);
-      }
-    }
+    _remvoveUnrelatedKeys(values);
 
     await _addPtrs(this, values, existOk: existOk);
     final insertValues = _encodeInserts(values);
@@ -159,7 +151,7 @@ abstract class DBTable<T> {
     String? nullColumnHack,
     ConflictAlgorithm? conflictAlgorithm,
     bool autoAddPointers = true,
-    bool existOk = true,
+    bool ignoreErrors = true,
   }
   ) async {
 
@@ -174,23 +166,17 @@ abstract class DBTable<T> {
       }
 
       if (autoAddPointers) {
-        await _addPtrs(this, value, existOk: existOk);
+        await _addPtrs(this, value, existOk: ignoreErrors);
       }
       
-      // Remove any unrelated keys
-      for (final key in Map.from(value).keys) {
-        if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
-          // logger.w("Key $key is being removed from insert");
-          value.remove(key);
-        }
-      }
+      _remvoveUnrelatedKeys(value);
 
       final insertValues = _encodeInserts(value);
       inserts.add(insertValues);
       batch.insert(tableName, insertValues, conflictAlgorithm: conflictAlgorithm, nullColumnHack: nullColumnHack);
     }
 
-    await batch.commit(noResult: true, continueOnError: existOk);
+    await batch.commit(noResult: true, continueOnError: ignoreErrors);
 
     final ab = await _modelsFromQueryResult(inserts);
     // final b = await _modelsFromQueryResult([a]);
@@ -209,23 +195,8 @@ abstract class DBTable<T> {
       if (!field.isForeignKey) continue;
       if (values[key] == null || values[key] is int) continue;
 
-      // final newKey = "${field.name.substring(0, 1)}${field.name.substring(1)}";
-        
-      final encoder = field.encoder;
-      final dynamic newVal;
-      final Map<String, Object?> valueMap;
-      if (encoder != null) {
-        valueMap = jsonDecode(encoder([values[key]]).toString());
-        newVal = valueMap[field.ptr!.attribute.name];
-      } else {
-        if (values[key] is Map) {
-          valueMap = (values[key]! as dynamic);
-          newVal = valueMap[field.ptr!.attribute.name];
-        } else {
-          valueMap = (values[key]! as dynamic).toJson();
-          newVal = valueMap[field.ptr!.attribute.name];
-        }
-      }
+      final Map<String, Object?> valueMap = field.fkEncoder(values[key]);
+      final dynamic newVal = valueMap[field.ptr!.attribute.name];
 
       final ptrExists = await field.ptr!.table.exists([
         field.ptr!.attribute.equalTo(newVal)
@@ -236,17 +207,18 @@ abstract class DBTable<T> {
           await field.ptr!.table.insert(
             valueMap
           );
-          await _addPtrs(field.ptr!.table, valueMap); // fors nested references
+          await _addPtrs(field.ptr!.table, valueMap); // for nested references
         } on DatabaseException catch (e) {
           if (e.isUniqueConstraintError() && existOk) return;
           rethrow;
-          // logger.e("[SQLDB] Caught exception trying to add ptr references: $e");
         }
       }
 
     }
   }
 
+  /// This function should return an object cleaned at the point it can be inserted into the database
+  /// That means encoding fields and disregarding any foreign fields, just keeping their id to the other table
   Map<String, Object?> _encodeInserts(Map<String, Object?> valuesObj) {
     final Map<String, Object?> values = Map.from(valuesObj);
     for (final key in Map.from(values).keys) {
@@ -256,53 +228,35 @@ abstract class DBTable<T> {
       if (field == null) continue;
 
       if (field.isForeignKey && values[key] == null) {
-        // final newKey = "${field.name.substring(0, 1)}${field.name.substring(1)}";
-        // values.addAll({newKey: null});
         values.remove(key);
         continue;
       }
 
-      values[key] = switch (values[key]) {
-        (true) => 1,
-        (false) => 0,
-        (_) => values[key]
-      };
-  
-      if (values[key] is Enum) {
-        values[key] = (values[key] as Enum).index;
-        continue;
-      }
-
-      // If [field.encoder] is defined, we use that method when isJsonField is true
-      // Else we just use `jsonEncode`
-      if (field.isJsonField) {
-        final encoder = field.encoder;
-        if (encoder != null) {
-          values[key] = encoder(values[key]);
-        } else {
-          values[key] = jsonEncode(values[key]);
-        }
-      }
-
       if (field.isForeignKey) {
-        final newKey = "${field.name.substring(0, 1)}${field.name.substring(1)}";
+        values[key] = field.fkEncoder(values[key]);
+      } else {
+        values[key] = field.encoder(values[key]);
+      }
+
+      /// For a foreignKey the field should be a map, because the encoder
+      /// just encoded the table values
+      if (field.isForeignKey) {
         
-        final encoder = field.encoder;
         final dynamic newVal;
-        if (encoder != null) {
-          final encodedValue = encoder([values[key]]);
-          newVal = jsonDecode(encodedValue.toString())[field.ptr!.attribute.name];
+        if (values[key] is Map) {
+          newVal = (values[key]! as dynamic)[field.ptr!.attribute.name];
+        } else if (values[key] is int) {
+          newVal = values[key];
         } else {
-          if (values[key] is Map) {
-            newVal = (values[key]! as dynamic)[field.ptr!.attribute.name];
-          } else if (values[key] is int) {
-            newVal = values[key];
-          } else {
-            newVal = (values[key]! as dynamic).toJson()[field.ptr!.attribute.name];
-          }
+          throw StateError("""\
+            Foreign field ${field.name} was encoded into an unsupported type.
+            You can return either a Map or an int representing the ID of the foreign field
+          """);
         }
         
-        values.addAll({newKey: newVal});
+        values.addAll({
+          field.name: newVal,
+        });
         values.remove(key);
       }
     }
@@ -311,43 +265,34 @@ abstract class DBTable<T> {
 
   Future<bool> exists(List<Filter> where, [DBTableField? field]) async {
     final t = await DB.database.rawQuery("SELECT ${field?.name ?? '*'} FROM $tableName WHERE ${_parseFilters(where)} LIMIT 1");
-    // final q = await rawQuery(
-    //   "SELECT ${field?.name ?? '*'} FROM $tableName WHERE ? LIMIT 1", [
-    //     _parseFilters(where)
-    //   ]);
     return t.isNotEmpty;
   }
 
-  Map<String, Object?> _decodeQuery(Map<String, Object?> valuesObj) {
-    final Map<String, Object?> values = Map.from(valuesObj);
-    try {
+  /// Symmetrical inverted method to [_encodeInserts]
+  Future<Map<String, Object?>> _decodeQuery(Map<String, Object?> valuesObj) async {
+    final Map<String, Object?> values = Map.of(valuesObj);
 
-      for (final key in values.keys) {
-        
-        final field = getFieldByName(key);
+    for (final key in valuesObj.keys) {
+      
+      final field = getFieldByName(key);
 
-        if (field == null || values[key] == null) continue;
+      if (field == null || values[key] == null) continue;
 
-        if (values[key] == "null") {
-          values[key] = null;
-          continue;
-        }
-
-        if (field.decoder != null) {
-          values[key] = field.decoder!(values[key]);
-          continue;
-        }
-
-        values[key] = switch(field.type) {
-          (const (bool)) => values[key] == 1 ? true : false,
-          (const (Map) || const (List)) => jsonDecode(values[key] as String),
-          (const (Enum)) => throw Exception("You have to define a decoder for an enum because DBTable can't access the Enum constructor. You can just add as a decoder `(value) => MyEnum.values[int.parse(value)]`"),
-          (_) => values[key]
-        };
+      if (values[key] == "null") {
+        values[key] = null;
+        continue;
       }
-    } catch (e) {
-      logger.e(e);
-      rethrow;
+
+      if (field.isForeignKey) {
+        final ptrResult = await field.ptr!.resolveRawPointer(values[key]);
+
+        final foreignKeyValue = ptrResult == null ? null : await field.ptr!.table._decodeQuery(ptrResult);
+
+        values[field.foreignFieldName!] = foreignKeyValue;
+        values.remove(key);
+      } else {
+        values[key] = field.decoder(values[key]);
+      }
     }
     return values;
   }
@@ -369,7 +314,7 @@ abstract class DBTable<T> {
     ConflictAlgorithm? conflictAlgorithm,
     bool existOk = true,
   }) async {
-    final updates = await update(values, where: where, conflictAlgorithm: conflictAlgorithm, existOk: existOk);
+    final updates = await update(values, where: where, conflictAlgorithm: conflictAlgorithm, ignoreErrors: existOk);
     if (updates == 0) {
       return await insert(values, conflictAlgorithm: conflictAlgorithm, existOk: existOk);
     }
@@ -380,7 +325,7 @@ abstract class DBTable<T> {
     Iterable<Map<String, Object?>> values, {
       FutureOr<bool> Function(T)? whereFunc,
       ConflictAlgorithm? conflictAlgorithm,
-      bool existOk = true,
+      bool ignoreErrors = true,
     }) async {
 
       if (values.isEmpty) return;
@@ -405,15 +350,9 @@ abstract class DBTable<T> {
           if (!await whereFunc(model)) continue;
         }
 
-        await _addPtrs(this, value, existOk: existOk);
+        await _addPtrs(this, value, existOk: ignoreErrors);
 
-        // Remove any unrelated keys
-        for (final key in Map.from(value).keys) {
-          if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
-            logger.w("Key $key is being removed from insert");
-            value.remove(key);
-          }
-        }
+        _remvoveUnrelatedKeys(value);
 
         final insertValues = _encodeInserts(value);
         // inserts.add(insertValues);
@@ -442,18 +381,12 @@ abstract class DBTable<T> {
     List<Filter>? where,
     // List<Object?>? whereArgs,
     ConflictAlgorithm? conflictAlgorithm,
-    bool existOk = true,
+    bool ignoreErrors = true,
   }) async {
 
-    // Remove any unrelated keys
-    for (final key in Map.from(values).keys) {
-      if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
-        logger.w("Key $key is being removed from insert");
-        values.remove(key);
-      }
-    }
+    _remvoveUnrelatedKeys(values);
 
-    await _addPtrs(this, values, existOk: existOk);
+    await _addPtrs(this, values, existOk: ignoreErrors);
     final insertValues = _encodeInserts(values);
 
     final sql = _parseFilters(where);
@@ -512,7 +445,7 @@ abstract class DBTable<T> {
     return a.isEmpty ? 0 : (a.first[primary.name] as int) - 1;
   }
 
-  /// Override a [_hook] in a [DBTable] to add a custom behaviour after any CRUD operation takes place, right before the method returns the result.\
+  /// Override a [hook] in a [DBTable] to add a custom behaviour after any CRUD operation takes place, right before the method returns the result.\
   /// It can be used to update a state, notify the UI of a change, call a network request etc.
   FutureOr hook(CRUD operation, [List<T>? items]) async => null;
   
@@ -528,7 +461,7 @@ abstract class DBTable<T> {
     List<dynamic> args, {
     Map<Symbol, dynamic>? positionalArgs,
     bool safe = false, 
-    int retries = 3,
+    int retries = 0,
     }) async {
     
     assert(retries >= 0, "`retries` has to be 0 or greater");
@@ -541,27 +474,34 @@ abstract class DBTable<T> {
         if (!safe) rethrow;
 
         if (e.isDatabaseClosedError()) {
-          logger.f("Database is closed");
+          logger.f("$tableName - Database is closed");
         } else if (e.isDuplicateColumnError()) {
-          logger.e("Duplicate column error");
+          logger.e("$tableName - Duplicate column error");
         } else if (e.isNoSuchTableError()) {
-          logger.e("No such table error");
+          logger.e("$tableName - No such table error");
         } else if (e.isNotNullConstraintError()) {
-          logger.e("Is not null constraint error");
+          logger.e("$tableName - Is not null constraint error");
         } else if (e.isOpenFailedError()) {
-          logger.e("Open failed error");
+          logger.e("$tableName - Open failed error");
         } else if (e.isReadOnlyError()) {
-          logger.e("Read only error");
+          logger.e("$tableName - Read only error");
         } else if (e.isSyntaxError()) {
-          logger.e("Syntax error");
+          logger.e("$tableName - Syntax error");
         } else if (e.isUniqueConstraintError()) {
-          logger.w(e.result);
-          logger.e("Unique Constraint Error");
+          logger.e("$tableName - Unique Constraint Error");
         }
       }
       tries++;
     }
     return null;
+  }
+
+  void _remvoveUnrelatedKeys(Map<String, Object?> values) {
+    for (final key in Map.from(values).keys) {
+      if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
+        values.remove(key);
+      }
+    }
   }
 
   @override
