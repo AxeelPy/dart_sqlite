@@ -234,6 +234,7 @@ abstract class DBTable<T> {
 
       if (field.isForeignKey) {
         values[key] = field.fkEncoder(values[key]);
+        values[key] = field.ptr!.table._encodeInserts(values[key] as Map<String, Object?>);
       } else {
         values[key] = field.encoder(values[key]);
       }
