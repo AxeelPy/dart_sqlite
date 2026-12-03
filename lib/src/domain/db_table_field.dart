@@ -23,16 +23,16 @@ class DBTableField<B> {
   /// this is because the model needs to be converted into a map to access the pointer attribute
   // ignore: prefer_function_declarations_over_variables
   late dynamic Function(B value) _encoder; 
-  late B Function(dynamic value) _decoder;
+  late B? Function(dynamic value) _decoder;
   Map<String, dynamic> Function(B value)? _fkEncoder;
 
   dynamic encoder(Object? value) => _encoder(value as B);
   Map<String, dynamic> fkEncoder(Object? value) => _fkEncoder == null ? (value as dynamic).toJson() : _fkEncoder!(value as B);
-  B decoder(dynamic value) => _decoder(value);
+  B? decoder(dynamic value) => _decoder(value);
 
   dynamic _defaultEncoder(B value) {
 
-    if (value == null) throw StateError("'value' is null at encoder.");
+    if (value == null) return null;
 
     final newValue = switch (type) {
       (List || Map) => jsonEncode(value),
@@ -46,7 +46,7 @@ class DBTableField<B> {
     return newValue;
   }
 
-  B _defaultDecoder(dynamic value) {
+  B? _defaultDecoder(dynamic value) {
 
     if (value == null) throw StateError("'value' is null at decoder.");
 
@@ -128,10 +128,15 @@ class DBTableField<B> {
     // If primary is present, it has to go after the type
     if (types.contains(FieldAttrs.primary)) {
       
-      assert(types.length == 2, "If you use the FieldAttrs.primary, you may only additionally add one datatype to types");
+      assert(types.length == 2, "If you use the FieldAttrs.primary, you may only add one more FieldAttrs to types, with it being a datatype");
 
       types.remove(FieldAttrs.primary);
       types.add(FieldAttrs.primary);
+    }
+
+    if (types.contains(FieldAttrs.notNull)) {
+      types.remove(FieldAttrs.notNull);
+      types.add(.notNull);
     }
     return types.map((elem) => elem.toSqlStatement(name)).reduce((a, b) => "$a $b");
   }
@@ -163,7 +168,7 @@ class DBTableField<B> {
     required this.types, 
     this.ptr, 
     dynamic Function(B value)? encoder, 
-    B Function(dynamic value)? decoder, 
+    B? Function(dynamic value)? decoder, 
     Map<String, dynamic> Function(B value)? fkEncoder,
     this.filter, 
   }) {
