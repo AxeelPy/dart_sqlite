@@ -2,6 +2,12 @@ part of '../../dart_sqldb.dart';
 
 abstract class DBTable<T> {
 
+  /// If table should have an index\
+  /// https://www.sqlitetutorial.net/sqlite-index/
+  bool useIndex;
+
+  DBTable([this.useIndex = false]);
+
   static final Object _parsePathKey = Object();
 
   String _parseIdentity(Map<String, Object?> row) {
@@ -43,8 +49,6 @@ abstract class DBTable<T> {
   /// 
   /// Can be simply `fromJson` factory constructor of model
   FutureOr<T> Function(Map<String, Object?> json) get modelFromJson;
-
-  DBTable();
 
   Future<List<Map<String, Object?>>> Function(String table, {
     bool? distinct, 

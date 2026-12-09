@@ -142,6 +142,14 @@ sealed class DB {
           // logger.d("sql creation command: $exec");
 
           await db.execute(exec);
+
+          if (table.useIndex) {
+            
+            assert(table.primary != null);
+
+            await db.execute("CREATE INDEX idx_${table.primary!.name} ON ${table.tableName} (${table.primary!.name})");
+
+          }
         }
       },
 
