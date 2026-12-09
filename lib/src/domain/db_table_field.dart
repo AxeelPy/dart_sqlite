@@ -27,7 +27,16 @@ class DBTableField<B> {
   Map<String, dynamic> Function(B value)? _fkEncoder;
 
   dynamic encoder(Object? value) => _encoder(value as B);
-  Map<String, dynamic> fkEncoder(Object? value) => _fkEncoder == null ? (value as dynamic).toJson() : _fkEncoder!(value as B);
+    Map<String, Object?> fkEncoder(Object? value) {
+    if (_fkEncoder == null) {
+      if (value is Map) {
+        return value as Map<String, Object?>;
+      }
+      return (value as dynamic).toJson();
+    }
+    return _fkEncoder!(value as B);
+  }
+
   B? decoder(dynamic value) => _decoder(value);
 
   dynamic _defaultEncoder(B value) {
@@ -36,10 +45,10 @@ class DBTableField<B> {
 
     final newValue = switch (type) {
       (List || Map) => jsonEncode(value),
-      (int || double) => value.toString(),
+      (int || double) => value,
       (bool) => value == true ? 1 : 0,
       (Enum) => value,
-      (DateTime) => (value as DateTime).toIso8601String(),
+      (DateTime) => value,
       (_) => value
     };
 
@@ -56,7 +65,7 @@ class DBTableField<B> {
       (double) => double.parse(value.toString()),
       (bool) => value == 1 ? true : false,
       (Enum) => value,
-      (DateTime) => DateTime.parse(value.toString()),
+      (DateTime) => value,
       (_) => value
     };
 

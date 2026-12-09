@@ -152,8 +152,7 @@ abstract class DBTable<T> {
     ConflictAlgorithm? conflictAlgorithm,
     bool autoAddPointers = true,
     bool ignoreErrors = true,
-  }
-  ) async {
+  }) async {
 
     final List<Map<String, Object?>> inserts = [];
     final batch = DB.database.batch();
@@ -195,7 +194,8 @@ abstract class DBTable<T> {
       if (!field.isForeignKey) continue;
       if (values[key] == null || values[key] is int) continue;
 
-      final Map<String, Object?> valueMap = field.fkEncoder(values[key]);
+      Map<String, Object?> valueMap = field.fkEncoder(values[key]);
+      values[key] = field.ptr!.table._encodeInserts(valueMap);
       final dynamic newVal = valueMap[field.ptr!.attribute.name];
 
       final ptrExists = await field.ptr!.table.exists([
@@ -207,7 +207,6 @@ abstract class DBTable<T> {
           await field.ptr!.table.insert(
             valueMap
           );
-          await _addPtrs(field.ptr!.table, valueMap); // for nested references
         } on DatabaseException catch (e) {
           if (e.isUniqueConstraintError() && existOk) return;
           rethrow;
