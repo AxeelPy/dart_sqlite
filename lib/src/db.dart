@@ -147,7 +147,7 @@ sealed class DB {
             
             assert(table.primary != null);
 
-            await db.execute("CREATE INDEX idx_${table.primary!.name} ON ${table.tableName} (${table.primary!.name})");
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_${table.tableName} ON ${table.tableName} (${table.primary!.name})");
 
           }
         }

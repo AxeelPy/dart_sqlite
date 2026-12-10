@@ -57,31 +57,36 @@ abstract class DBTable<T> {
     List<Object?>? whereArgs
   }) get _query => DB.database.query;
 
+
+  List<String> _circularDependencyCheck(Map<String, Object?> entry) {
+    final path = Zone.current[_parsePathKey] as List<String>? ?? const [];
+
+    final identity = _parseIdentity(entry);
+    final cycleStart = path.indexOf(identity);
+
+    if (cycleStart != -1) {
+      final cycle = [...path.sublist(cycleStart), identity];
+      throw StateError('Circular querying detected: ${cycle.join(' -> ')}');
+    }
+
+    return List<String>.unmodifiable([...path, identity]);
+  }
+
   /// Calls [_decodeQuery] and [modelFromJson] on a list of entries and returns the results
   Future<List<T>> _modelsFromQueryResult(List<Map<String, Object?>> entries) async {
 
     final List<T> results = [];
 
-    final path = Zone.current[_parsePathKey] as List<String>? ?? const [];
-
     for (Map<String, Object?> entry in entries) {
       entry = await _decodeQuery(entry);
 
-      final identity = _parseIdentity(entry);
-      final cycleStart = path.indexOf(identity);
+      final nextPath = _circularDependencyCheck(entry);
 
-      if (cycleStart != -1) {
-        final cycle = [...path.sublist(cycleStart), identity];
-        throw StateError('Circular querying detected: ${cycle.join(' -> ')}');
-      }
-
-      final nextPath = List<String>.unmodifiable([...path, identity]);
       results.add(await runZoned<FutureOr<T>>(
         () => modelFromJson(entry),
         zoneValues: {_parsePathKey: nextPath},
       ));
-
-      results.add(await modelFromJson(entry));
+      // results.add(await modelFromJson(entry));
     }
     return results;
   }
@@ -208,9 +213,13 @@ abstract class DBTable<T> {
 
       if (!ptrExists) {
         try {
-          await field.ptr!.table.insert(
-            valueMap
+          final nextPath = _circularDependencyCheck(values[key] as Map<String, Object?>);
+
+          await runZoned<FutureOr<int>>(
+            () => field.ptr!.table.insert(valueMap),
+            zoneValues: {_parsePathKey: nextPath},
           );
+
         } on DatabaseException catch (e) {
           if (e.isUniqueConstraintError() && existOk) return;
           rethrow;
