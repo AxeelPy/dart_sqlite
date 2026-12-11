@@ -158,11 +158,15 @@ sealed class DB {
       },
       version: 1,
     );
+
+    BTree.populateTables();
+    await BTree.populateEntries();
   }
 
   static Future<void> delete() async {
     logger.d("Deleting db at path ${_database.path}");
     await deleteDatabase(_database.path);
+    BTree.wipe();
   }
 
   static Future<void> reset() async {

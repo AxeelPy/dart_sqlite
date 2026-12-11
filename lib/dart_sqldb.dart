@@ -17,27 +17,6 @@ part 'src/domain/db_filters.dart';
 part 'src/domain/db_exceptions.dart';
 part 'src/db.dart';
 part 'src/db_registry.dart';
+part 'src/b_tree.dart';
 
-/// Use this method to pass a `toJson` or `fromJson` as is to the DB Table
-T immutableJson<T>(dynamic e) => e as T;
-
-/// Contains field names of every database table
-sealed class Tables {
-  
-  static void registerTable(DBTable table) {
-    _values.add(table);
-  }
-
-  static void registerTables(List<DBTable> tables) {
-    for (final table in tables) {
-      _values.add(table);
-    }
-  }
-
-  static DBTable? get(String tableName) {
-    return _values.where((elem) => elem.tableName == tableName).firstOrNull;
-  }
-
-  static final List<DBTable> _values = [];
-  static List<DBTable> get values => List.unmodifiable(_values);
-}
+part 'tables.dart';

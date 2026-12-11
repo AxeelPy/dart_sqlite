@@ -3,6 +3,7 @@ part of '../../dart_sqldb.dart';
 abstract class DBTable<T> {
 
   /// If table should have an index\
+  /// Index will automatically use primary key field\
   /// https://www.sqlitetutorial.net/sqlite-index/
   bool useIndex;
 
@@ -207,9 +208,7 @@ abstract class DBTable<T> {
       values[key] = field.ptr!.table._encodeInserts(valueMap);
       final dynamic newVal = valueMap[field.ptr!.attribute.name];
 
-      final ptrExists = await field.ptr!.table.exists([
-        field.ptr!.attribute.equalTo(newVal)
-      ], field.ptr!.attribute);
+      final ptrExists = BTree.exists(this, field.ptr!.attribute, newVal.toString());      
 
       if (!ptrExists) {
         try {
@@ -300,6 +299,11 @@ abstract class DBTable<T> {
         final ptrResult = await field.ptr!.resolveRawPointer(values[key]);
 
         final foreignKeyValue = ptrResult == null ? null : await field.ptr!.table._decodeQuery(ptrResult);
+
+        BTree.addEntry(
+          [tableName, field.name, values[primary!.name].toString()],
+          [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult![field.ptr!.table.primary!.name].toString()]
+        );
 
         values[field.foreignFieldName!] = foreignKeyValue;
         values.remove(key);

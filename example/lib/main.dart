@@ -152,20 +152,21 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
             ElevatedButton(
               onPressed: () async {
-                final bEntries = [for (final x in List.generate(10, (i) => i)) {'idB': x} ];
-                await BTable().bulkInsert(
-                  bEntries
-                );
-                await ATable().bulkInsert(
-                  [for (final x in List.generate(10, (i) => i)) {'idA': x, 'bValue': B(x)} ]
-                );
-                await AandBTable().bulkInsert(
-                  [for (final x in List.generate(10, (i) => i)) {
-                    'aValue': A(x),
-                    'bValue': B(x),
-                  } ]
-                );
-                await AandBTable().query();
+                // final bEntries = [for (final x in List.generate(10, (i) => i)) {'idB': x} ];
+                // await BTable().bulkInsert(
+                //   bEntries
+                // );
+                // await ATable().bulkInsert(
+                //   [for (final x in List.generate(10, (i) => i)) {'idA': x, 'bValue': B(x)} ]
+                // );
+                // await AandBTable().bulkInsert(
+                //   [for (final x in List.generate(10, (i) => i)) {
+                //     'aValue': A(x),
+                //     'bValue': B(x),
+                //   } ]
+                // );
+                final tree = BTree.tree;
+                print(tree);
               },
               child: Text("Tinki winki button"),
             ),
