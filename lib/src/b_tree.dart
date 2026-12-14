@@ -1,16 +1,21 @@
 part of '../dart_sqldb.dart';
 
 class TreeEntry<T> {
-  final List<List<String>> refs;
-  
-  Map<String, Object?>? get value => _value;
-  Map<String, Object?>? _value;
+  Map<String, Object?> get value => _value;
+  Map<String, Object?> _value;
 
-  TreeEntry(this.refs, [this._value]);
+  TreeEntry(this._value);
 
-  void assign(Map<String, Object?>? value) {
+  void assign(Map<String, Object?> value) {
     _value = value;
   }
+
+  
+}
+
+class TreeForeignEntry<T> extends TreeEntry<T> {
+  final List<List<String>> refs;
+  TreeForeignEntry(this.refs, super._value);
 
   void addRef(List<String> ref) {
     assert(ref.length == 3, "BTree reference has to have length of 3, table, field and field value respectively");
@@ -23,10 +28,102 @@ class TreeEntry<T> {
 
     if (!refs.remove(ref)) throw Exception("Pointer $ref was not found");
   }
+  
 }
 
 /// Parallel database in memory for quicker SELECT queries
 sealed class BTree {
+  static Map<String, Map<int, TreeEntry>> tree = {};
+
+
+  static void populateTables() {
+    for (final table in Tables.values) {
+      if (table.primary == null) continue;
+
+      tree[table.tableName] = {};
+    }
+  }
+
+  static void addEntry(DBTable table, Map<String, Object?> value) {
+    final primary = table.primary!;
+
+    tree[table.tableName]!.addAll(
+      {value[primary.name] as int: TreeEntry(value)}
+    );
+  }
+
+  static void addEntries(DBTable table, List<Map<String, Object?>> values) {
+    
+    tree[table.tableName]!.addAll(
+      {
+        for (final value in values)
+        value[table.primary!.name] as int: TreeEntry(value)
+      }
+    );
+  }
+
+  static bool exists(DBTable table, int entry) {
+    if (tree.containsKey(table.tableName)) {
+      if (tree[table.tableName]!.containsKey(entry)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static List<int> where(String table, List<Filter> filters) {
+    final fields = tree[table];
+    if (fields == null) return [];
+
+    if (filters.isEmpty) {
+      final List<int> data = [];
+      for (final field in fields.entries) {
+        data.add(field.key);
+      }
+      return data;
+    }
+
+    final result = <int>[];
+    for (final field in fields.entries) {
+      if (matches(field.value.value, filters)) result.add(field.key);
+    }
+    return result;
+  }
+
+  /// Returns `true` if [row] satisfies all [filters]
+  static bool matches(Map<String, Object?> row, List<Filter> filters) {
+    for (final filter in filters) {
+      if (!_FilterEvaluator(filter.sql, row).evaluate()) return false;
+    }
+    return true;
+  }
+
+  static List<Map<String, Object?>> getAllById(DBTable table, List<int> ids) {
+    return [
+      for (final tableItems in BTree.tree[table.tableName]!.entries)
+      if (ids.contains(tableItems.key))
+      tableItems.value.value
+    ];
+  }
+  
+  static void removeWhere(DBTable table, List<Filter>? filters) {
+    final matches = where(table.tableName, filters ?? []);
+
+    tree[table.tableName]!.removeWhere((k, v) => matches.contains(k));
+  }
+
+  static void updateWhere(DBTable table, Map<String, Object?> insertValue, List<Filter>? filters) {
+    final matches = where(table.tableName, filters ?? []);
+
+    for (final match in matches) {
+      tree[table.tableName]![match]!.assign(insertValue);       
+    }
+  }
+}
+
+/// This table contains a reference from a table to a field, in a way to be easily queriable from the original table\
+/// If you are in Table A, and this table references Table B on idB, the tree is queriable as `tree[Table A]["idB"][id value]`
+sealed class BForeignTree {
 
   ///```json
   /// {
@@ -42,7 +139,7 @@ sealed class BTree {
   ///   }
   /// }
   /// ```
-  static Map<String, Map<String, Map<String, TreeEntry>>> tree = {};
+  static Map<String, Map<String, Map<String, TreeForeignEntry>>> tree = {};
 
   /// Populates tables from [Tables.values]
   static void populateTables() {
@@ -63,7 +160,7 @@ sealed class BTree {
     }
   }
 
-  static void addEntry(List<String> path, Map<String, Object?>? value, [List<String> ref = const []]) {
+  static void addEntry(List<String> path, Map<String, Object?> value, [List<String> ref = const []]) {
     assert(path.length == 3);
 
     final entry = getField(path)[path.last];
@@ -72,7 +169,7 @@ sealed class BTree {
         entry.refs.add(path);
       }
     } else {
-      getField(path)[path.last] = TreeEntry([ref], value);
+      getField(path)[path.last] = TreeForeignEntry([ref], value);
     }
   }
 
@@ -85,17 +182,17 @@ sealed class BTree {
     return false;
   }
 
-  /// Delete all BTree entries
+  /// Delete all BForeignTree entries
   static void wipe() {
     tree.clear();
   }
 
 
-  static Map<String, TreeEntry> getField(List<String> path) {
+  static Map<String, TreeForeignEntry> getField(List<String> path) {
     return tree[path.first]![path[1]]!;
   }
 
-  static TreeEntry? getEntry(List<String> path) {
+  static TreeForeignEntry? getEntry(List<String> path) {
     if (tree.containsKey(path.first)) {
       if (tree[path.first]!.containsKey(path[1])) {
         if (tree[path.first]![path[1]]!.containsKey(path[2])) {
@@ -114,23 +211,42 @@ sealed class BTree {
     } 
   }
 
-  static void updateWhere(DBTable table, Map<String, Object?>? insertValue, List<Filter>? filters) {
+  static void updateWhere(DBTable table, Map<String, Object?> insertValue, List<Filter>? filters) {
     final matches = where(table.tableName, filters ?? []);
 
     for (final match in matches) {
       if (tree[match[0]]![match[1]]!.containsKey(match[2])) {
         tree[match[0]]![match[1]]![match[2]]!.assign(insertValue);
       } else {
-        tree[match[0]]![match[1]]![match[2]] = TreeEntry([], insertValue);
+        tree[match[0]]![match[1]]![match[2]] = TreeForeignEntry([], insertValue);
       }
     }
   }
 
+  static List<Map<String, Object?>> findFieldReferences(String field) {
+    List<Map<String, Object?>> fields = [];
+    for (final table in Tables.values) {
+
+      if (tree[table.tableName]!.containsKey(field)) {
+        final values = tree[table.tableName]![field]!;
+        fields = [
+          ...fields, 
+          ...[
+            for (final x in values.entries)
+            if (x.value.value != null)
+            x.value.value!
+          ]
+        ];
+      }
+    }
+    return fields;
+  }
+
   /// In-memory equivalent of a SQL `WHERE` clause over the BTree.
   ///
-  /// Evaluates every [TreeEntry] stored for [table] (across all of its foreign
+  /// Evaluates every [TreeForeignEntry] stored for [table] (across all of its foreign
   /// fields) and returns the path (`[table, field, entry key]`) of each entry
-  /// whose [TreeEntry.value] satisfies every filter in [filters]. Filters in
+  /// whose [TreeForeignEntry.value] satisfies every filter in [filters]. Filters in
   /// the list are combined with `AND`, as [DBTable._parseFilters] does for SQL.
   ///
   /// Each [Filter.sql] is parsed and evaluated against the entry value, so the

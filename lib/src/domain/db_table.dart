@@ -7,6 +7,8 @@ abstract class DBTable<T> {
   /// https://www.sqlitetutorial.net/sqlite-index/
   bool useIndex;
 
+  bool hasLoadedBTree = false;
+
   DBTable([this.useIndex = false]);
 
   static final Object _parsePathKey = Object();
@@ -39,7 +41,7 @@ abstract class DBTable<T> {
 
   /// Field of table that has a [FieldAttrs.primary] type
   DBTableField? get primary =>
-    fields.firstWhere((e) => e.types.contains(FieldAttrs.primary));
+    fields.where((e) => e.types.contains(FieldAttrs.primary)).firstOrNull;
   
 
   DBTableField? getFieldByName(String fieldName) => 
@@ -54,9 +56,32 @@ abstract class DBTable<T> {
   Future<List<Map<String, Object?>>> Function(String table, {
     bool? distinct, 
     int? limit, 
-    String? where, 
+    List<Filter>? where, 
     List<Object?>? whereArgs
-  }) get _query => DB.database.query;
+  }) get _query {
+    
+    if (!hasLoadedBTree) {
+      _loadBTree();
+    }
+    
+    return (String table, {
+      bool? distinct, 
+      int? limit, 
+      List<Filter>? where, 
+      List<Object?>? whereArgs
+    }) async {
+      final values = BTree.where(tableName, where ?? []);
+      return BTree.getAllById(this, values);
+    };
+  }
+
+  void _loadBTree() {
+    rawQuery("SELECT * FROM $tableName").then((values) {
+      BTree.addEntries(this, values);
+
+      hasLoadedBTree = true;
+    });  
+  }
 
 
   List<String> _circularDependencyCheck(Map<String, Object?> entry) {
@@ -105,7 +130,7 @@ abstract class DBTable<T> {
     List<Filter>? where,
   }) async {
     final sql = _parseFilters(where);
-    final q = await _query(tableName, where: sql, distinct: distinct, limit: limit);
+    final q = await _query(tableName, where: where, distinct: distinct, limit: limit);
     final result = await _modelsFromQueryResult(q);
     await _hook(sql, CRUD.read, result);
     return result;
@@ -117,12 +142,12 @@ abstract class DBTable<T> {
     List<Filter>? where,
   }) async {
     final whereParams = where?.map((a) => a.sql).reduce((a, b) => "($a) AND ($b)");
-    final q = await _query(tableName, where: whereParams, distinct: distinct, limit: limit);
+    final q = await _query(tableName, where: where, distinct: distinct, limit: limit);
     return q;
   }
 
   /// Not bound to table, so you also have to `select * from table`
-  Future<List<dynamic>> rawQuery(
+  Future<List<Map<String, Object?>>> rawQuery(
     String sql, [
     List<Object?>? arguments,
   ]) async {
@@ -149,6 +174,7 @@ abstract class DBTable<T> {
       positionalArgs: {#nullColumnHack: nullColumnHack, #conflictAlgorithm: conflictAlgorithm},
       safe: existOk
     );
+    BTree.addEntry(this, insertValues);
     final ab = await _modelsFromQueryResult([insertValues]);
     // final b = await _modelsFromQueryResult([a]);
     await _hook(values.toString(), CRUD.create, ab);
@@ -186,6 +212,7 @@ abstract class DBTable<T> {
     }
 
     await batch.commit(noResult: true, continueOnError: ignoreErrors);
+    BTree.addEntries(this, inserts);
 
     final ab = await _modelsFromQueryResult(inserts);
     // final b = await _modelsFromQueryResult([a]);
@@ -207,7 +234,7 @@ abstract class DBTable<T> {
 
       Map<String, Object?> valueMap = field.fkEncoder(values[key]);
 
-      final ptrExists = BTree.exists(this, field.ptr!.attribute, valueMap[field.name].toString());
+      final ptrExists = BForeignTree.exists(this, field.ptr!.attribute, valueMap[field.name].toString());
       if (ptrExists) continue;
 
       values[key] = field.ptr!.table._encodeInserts(valueMap);
@@ -297,26 +324,33 @@ abstract class DBTable<T> {
 
       if (field.isForeignKey) {
 
-        final bTreeRes = BTree.getEntry(
+        final bTreeRes = primary == null ? null : BForeignTree.getEntry(
           [tableName, field.name, values[primary!.name].toString()],
         );
 
         final Map<String, Object?>? foreignKeyValue;
-        if (bTreeRes != null && bTreeRes.value != null) {
+        if (bTreeRes != null) {
           logger.i("Found pointer in BTree, using that");
           foreignKeyValue = bTreeRes.value;
 
         } else {
-          logger.i("Couldn't find pointer in BTree");
-          final ptrResult = await field.ptr!.resolveRawPointer(values[key]);
+          var ptrResult = await field.ptr!.resolveRawPointer(values[key]);
 
-          foreignKeyValue = ptrResult == null ? null : await field.ptr!.table._decodeQuery(ptrResult);
+          if (ptrResult != null) {
 
-          BTree.addEntry(
-            [tableName, field.name, values[primary!.name].toString()],
-            foreignKeyValue,
-            [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult![field.ptr!.table.primary!.name].toString()]
-          );
+            foreignKeyValue = await field.ptr!.table._decodeQuery(ptrResult);
+
+            if (primary != null) {
+              logger.i("Adding pointer to BTree");
+              BForeignTree.addEntry(
+                [tableName, field.name, values[primary!.name].toString()],
+                foreignKeyValue,
+                [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult[field.ptr!.table.primary!.name].toString()]
+              );
+            }
+          } else {
+            foreignKeyValue = null;
+          }
         }
 
         values[field.foreignFieldName!] = foreignKeyValue;
