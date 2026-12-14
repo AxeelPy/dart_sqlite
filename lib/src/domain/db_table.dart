@@ -199,30 +199,30 @@ abstract class DBTable<T> {
 
       final field = table.getFieldByName(key);
 
+
       if (field == null) continue;
 
       if (!field.isForeignKey) continue;
       if (values[key] == null || values[key] is int) continue;
 
       Map<String, Object?> valueMap = field.fkEncoder(values[key]);
+
+      final ptrExists = BTree.exists(this, field.ptr!.attribute, valueMap[field.name].toString());
+      if (ptrExists) continue;
+
       values[key] = field.ptr!.table._encodeInserts(valueMap);
-      final dynamic newVal = valueMap[field.ptr!.attribute.name];
 
-      final ptrExists = BTree.exists(this, field.ptr!.attribute, newVal.toString());      
+      try {
+        final nextPath = _circularDependencyCheck(values[key] as Map<String, Object?>);
 
-      if (!ptrExists) {
-        try {
-          final nextPath = _circularDependencyCheck(values[key] as Map<String, Object?>);
+        await runZoned<FutureOr<int>>(
+          () => field.ptr!.table.insert(valueMap),
+          zoneValues: {_parsePathKey: nextPath},
+        );
 
-          await runZoned<FutureOr<int>>(
-            () => field.ptr!.table.insert(valueMap),
-            zoneValues: {_parsePathKey: nextPath},
-          );
-
-        } on DatabaseException catch (e) {
-          if (e.isUniqueConstraintError() && existOk) return;
-          rethrow;
-        }
+      } on DatabaseException catch (e) {
+        if (e.isUniqueConstraintError() && existOk) return;
+        rethrow;
       }
 
     }
@@ -296,14 +296,28 @@ abstract class DBTable<T> {
       }
 
       if (field.isForeignKey) {
-        final ptrResult = await field.ptr!.resolveRawPointer(values[key]);
 
-        final foreignKeyValue = ptrResult == null ? null : await field.ptr!.table._decodeQuery(ptrResult);
-
-        BTree.addEntry(
+        final bTreeRes = BTree.getEntry(
           [tableName, field.name, values[primary!.name].toString()],
-          [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult![field.ptr!.table.primary!.name].toString()]
         );
+
+        final Map<String, Object?>? foreignKeyValue;
+        if (bTreeRes != null && bTreeRes.value != null) {
+          logger.i("Found pointer in BTree, using that");
+          foreignKeyValue = bTreeRes.value;
+
+        } else {
+          logger.i("Couldn't find pointer in BTree");
+          final ptrResult = await field.ptr!.resolveRawPointer(values[key]);
+
+          foreignKeyValue = ptrResult == null ? null : await field.ptr!.table._decodeQuery(ptrResult);
+
+          BTree.addEntry(
+            [tableName, field.name, values[primary!.name].toString()],
+            foreignKeyValue,
+            [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult![field.ptr!.table.primary!.name].toString()]
+          );
+        }
 
         values[field.foreignFieldName!] = foreignKeyValue;
         values.remove(key);
@@ -414,6 +428,7 @@ abstract class DBTable<T> {
       // whereArgs: whereArgs,
       conflictAlgorithm: conflictAlgorithm,
     );
+    BTree.updateWhere(this, values, where);
     await _hook(sql, CRUD.update);
     
     return result;
@@ -430,6 +445,7 @@ abstract class DBTable<T> {
       where: sql,
       // whereArgs: whereArgs,
     );
+    BTree.removeWhere(this, where);
     await _hook(sql, CRUD.delete);
     return result;
   }
