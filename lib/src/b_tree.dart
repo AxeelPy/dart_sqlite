@@ -143,13 +143,13 @@ sealed class BTree {
 
   static void save() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}btree.json");
+    final file = File("${path.path}\\btree.json");
     await file.writeAsString(jsonEncode(tree));
   }
 
   static void load() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}btree.json");
+    final file = File("${path.path}\\btree.json");
     if (await file.exists()) {
       tree = jsonDecode(await file.readAsString());
     } else {
@@ -316,13 +316,13 @@ sealed class BForeignTree {
 
   static void save() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}bforeigntree.json");
+    final file = File("${path.path}\\bforeigntree.json");
     await file.writeAsString(jsonEncode(tree));
   }
 
   static void load() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}bforeigntree.json");
+    final file = File("${path.path}\\bforeigntree.json");
     if (await file.exists()) {
       tree = jsonDecode(await file.readAsString());
     } else {

@@ -22,13 +22,14 @@ class DBPtr<T> {
     final primary = table.primary;
     if (primary != null && primary.name == attribute.name) {
       final id = key is int ? key : int.tryParse(key.toString());
-      if (id != null) return BTree.getById(table, id);
+      if (id != null) {
+        final item = BTree.getById(table, id);
+        if (item != null) return item;
+      }
     }
 
-    final results = await table._queryWithRawResult(
-      where: [
-        attribute.equalTo(key)
-      ]
+    final results = await table.rawQuery(
+      "SELECT * FROM ${table.tableName} WHERE ${attribute.name} = ?", [key]
     );
     return results.firstOrNull;
   }

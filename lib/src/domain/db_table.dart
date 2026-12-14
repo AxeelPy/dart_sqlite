@@ -163,15 +163,6 @@ abstract class DBTable<T> {
     return result;
   }
 
-  Future<List<Map<String, Object?>>> _queryWithRawResult({
-    bool? distinct, 
-    int? limit, 
-    List<Filter>? where,
-  }) async {
-    final q = await _query(tableName, where: where, distinct: distinct, limit: limit);
-    return q;
-  }
-
   /// Not bound to table, so you also have to `select * from table`
   Future<List<Map<String, Object?>>> rawQuery(
     String sql, [
