@@ -50,6 +50,8 @@ final mockPeople = [
 enum Show { people, drivers, none }
 
 void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
   Tables.registerTables([
     iMunicipality,
     iDriver,
@@ -58,6 +60,7 @@ void main() async {
     BTable(),
     AandBTable(),
   ]);
+
 
   await DB.init();
   await DB.reset();

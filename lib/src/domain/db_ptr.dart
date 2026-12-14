@@ -15,6 +15,16 @@ class DBPtr<T> {
   /// Queries from [table] the selected [attribute] that matches [key].\s
   /// Since this field represents a foreign key, there will be either 1 or 0 results.
   Future<Map<String, Object?>?> resolveRawPointer(dynamic key) async {
+    // Pointer to the primary key: the BTree is keyed by it, so look the row
+    // up directly instead of scanning the whole table with a filter.
+    // Same source as the scan below, which also reads from the BTree
+    // when the table has a primary key.
+    final primary = table.primary;
+    if (primary != null && primary.name == attribute.name) {
+      final id = key is int ? key : int.tryParse(key.toString());
+      if (id != null) return BTree.getById(table, id);
+    }
+
     final results = await table._queryWithRawResult(
       where: [
         attribute.equalTo(key)

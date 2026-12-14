@@ -14,9 +14,7 @@ abstract class DBTable<T> {
   static final Object _parsePathKey = Object();
 
   String _parseIdentity(Map<String, Object?> row) {
-    final primaryField = fields
-        .where((field) => field.types.contains(FieldAttrs.primary))
-        .firstOrNull;
+    final primaryField = primary;
 
     if (primaryField != null && row[primaryField.name] != null) {
       return '$tableName.${primaryField.name}=${row[primaryField.name]}';
@@ -39,14 +37,35 @@ abstract class DBTable<T> {
   /// The fields that you add here will be added to the Database, otherwise they'll be ignored
   List<DBTableField> get fields;
 
-  /// Field of table that has a [FieldAttrs.primary] type
-  DBTableField? get primary =>
-    fields.where((e) => e.types.contains(FieldAttrs.primary)).firstOrNull;
-  
+  // The schema is static, so field lookups are computed once on first use
+  // instead of scanning [fields] on every call
 
-  DBTableField? getFieldByName(String fieldName) => 
-    fields.where((elem) => elem.name == fieldName).firstOrNull 
-    ?? fields.where((elem) => elem.foreignFieldName == fieldName).firstOrNull;
+  /// Field of table that has a [FieldAttrs.primary] type
+  DBTableField? get primary => _primary;
+  late final DBTableField? _primary =
+    fields.where((e) => e.types.contains(FieldAttrs.primary)).firstOrNull;
+
+  DBTableField? getFieldByName(String fieldName) => _fieldsByName[fieldName];
+
+  /// Lookup by [DBTableField.name] first, then by [DBTableField.foreignFieldName].
+  /// On duplicate keys the first matching field wins.
+  late final Map<String, DBTableField> _fieldsByName = () {
+    final map = <String, DBTableField>{};
+    for (final field in fields) {
+      map.putIfAbsent(field.name, () => field);
+    }
+    for (final field in fields) {
+      final foreignName = field.foreignFieldName;
+      if (foreignName != null) map.putIfAbsent(foreignName, () => field);
+    }
+    return map;
+  }();
+
+  /// Keys accepted in insert/update input maps, see [_remvoveUnrelatedKeys]
+  late final Set<String> _inputKeys = {
+    for (final field in fields)
+    field.isForeignKey ? field.foreignFieldName! : field.name
+  };
 
   /// Used internally to parse query results directly when calling .query
   /// 
@@ -60,8 +79,16 @@ abstract class DBTable<T> {
     List<Object?>? whereArgs
   }) get _query {
     
-    if (!hasLoadedBTree) {
-      _loadBTree();
+    if (primary == null) {
+      return (String table, {
+        bool? distinct, 
+        int? limit, 
+        List<Filter>? where, 
+        List<Object?>? whereArgs
+      }) async {
+        if (!hasLoadedBTree) await _loadBTree();
+        return DB.database.query(table, distinct: distinct, where: _parseFilters(where), whereArgs: whereArgs);
+      };
     }
     
     return (String table, {
@@ -70,17 +97,17 @@ abstract class DBTable<T> {
       List<Filter>? where, 
       List<Object?>? whereArgs
     }) async {
+      if (!hasLoadedBTree) await _loadBTree();
       final values = BTree.where(tableName, where ?? []);
       return BTree.getAllById(this, values);
     };
   }
 
-  void _loadBTree() {
-    rawQuery("SELECT * FROM $tableName").then((values) {
-      BTree.addEntries(this, values);
+  Future<void> _loadBTree() async {
+    final values = await rawQuery("SELECT * FROM $tableName");
+    BTree.addEntries(this, values);
 
-      hasLoadedBTree = true;
-    });  
+    hasLoadedBTree = true;
   }
 
 
@@ -141,7 +168,6 @@ abstract class DBTable<T> {
     int? limit, 
     List<Filter>? where,
   }) async {
-    final whereParams = where?.map((a) => a.sql).reduce((a, b) => "($a) AND ($b)");
     final q = await _query(tableName, where: where, distinct: distinct, limit: limit);
     return q;
   }
@@ -234,7 +260,7 @@ abstract class DBTable<T> {
 
       Map<String, Object?> valueMap = field.fkEncoder(values[key]);
 
-      final ptrExists = BForeignTree.exists(this, field.ptr!.attribute, valueMap[field.name].toString());
+      final ptrExists = BTree.exists(field.ptr!.table, valueMap[field.ptr!.attribute.name] as int);
       if (ptrExists) continue;
 
       values[key] = field.ptr!.table._encodeInserts(valueMap);
@@ -564,11 +590,7 @@ abstract class DBTable<T> {
   }
 
   void _remvoveUnrelatedKeys(Map<String, Object?> values) {
-    for (final key in Map.from(values).keys) {
-      if (!fields.any((field) => field.isForeignKey ? field.foreignFieldName == key : field.name == key)) {
-        values.remove(key);
-      }
-    }
+    values.removeWhere((key, _) => !_inputKeys.contains(key));
   }
 
   @override

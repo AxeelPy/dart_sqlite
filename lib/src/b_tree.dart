@@ -44,7 +44,15 @@ sealed class BTree {
     }
   }
 
+  static Future<void> populateEntries() async {
+    for (final table in Tables.values) {
+      final entries = await table.rawQuery("SELECT * FROM ${table.tableName}");
+      addEntries(table, entries);
+    }
+  }
+
   static void addEntry(DBTable table, Map<String, Object?> value) {
+    if (table.primary == null) return;
     final primary = table.primary!;
 
     tree[table.tableName]!.addAll(
@@ -53,7 +61,8 @@ sealed class BTree {
   }
 
   static void addEntries(DBTable table, List<Map<String, Object?>> values) {
-    
+    if (table.primary == null) return;
+
     tree[table.tableName]!.addAll(
       {
         for (final value in values)
@@ -83,40 +92,68 @@ sealed class BTree {
       return data;
     }
 
+    // Compile once, then run the compiled predicate on every row
+    final predicate = _compileFilters(filters);
     final result = <int>[];
     for (final field in fields.entries) {
-      if (matches(field.value.value, filters)) result.add(field.key);
+      if (predicate(field.value.value)) result.add(field.key);
     }
     return result;
   }
 
   /// Returns `true` if [row] satisfies all [filters]
+  ///
+  /// Compiles [filters] on every call; when testing many rows,
+  /// compile once with [_compileFilters] and reuse the predicate instead
   static bool matches(Map<String, Object?> row, List<Filter> filters) {
-    for (final filter in filters) {
-      if (!_FilterEvaluator(filter.sql, row).evaluate()) return false;
-    }
-    return true;
+    return _compileFilters(filters)(row);
   }
 
+  /// Returns the rows for [ids], in the order of [ids], skipping ids not in the tree
   static List<Map<String, Object?>> getAllById(DBTable table, List<int> ids) {
+    if (table.primary == null) return [];
+    final entries = tree[table.tableName]!;
     return [
-      for (final tableItems in BTree.tree[table.tableName]!.entries)
-      if (ids.contains(tableItems.key))
-      tableItems.value.value
+      for (final id in ids)
+      if (entries[id] case final entry?)
+      entry.value
     ];
   }
-  
+
+  /// Direct lookup of a single row by primary key, `null` if not present
+  static Map<String, Object?>? getById(DBTable table, int id) {
+    return tree[table.tableName]?[id]?.value;
+  }
+
   static void removeWhere(DBTable table, List<Filter>? filters) {
-    final matches = where(table.tableName, filters ?? []);
+    if (table.primary == null) return;
+    final matches = where(table.tableName, filters ?? []).toSet();
 
     tree[table.tableName]!.removeWhere((k, v) => matches.contains(k));
   }
 
   static void updateWhere(DBTable table, Map<String, Object?> insertValue, List<Filter>? filters) {
+    if (table.primary == null) return;
     final matches = where(table.tableName, filters ?? []);
 
     for (final match in matches) {
       tree[table.tableName]![match]!.assign(insertValue);       
+    }
+  }
+
+  static void save() async {
+    final path = await getApplicationCacheDirectory();
+    final file = File("${path.path}btree.json");
+    await file.writeAsString(jsonEncode(tree));
+  }
+
+  static void load() async {
+    final path = await getApplicationCacheDirectory();
+    final file = File("${path.path}btree.json");
+    if (await file.exists()) {
+      tree = jsonDecode(await file.readAsString());
+    } else {
+      logger.i("btree.json file does not exist. Starting off without cache");
     }
   }
 }
@@ -149,14 +186,6 @@ sealed class BForeignTree {
         if (field.isForeignKey)
         field.name: {}
       };
-    }
-  }
-
-  static Future<void> populateEntries() async {
-    // Querying everything once is enough to autoadd entries
-    // to BTree since [_decodeQuery] adds the pointers
-    for (final table in Tables.values) {
-      await table.query();
     }
   }
 
@@ -233,8 +262,7 @@ sealed class BForeignTree {
           ...fields, 
           ...[
             for (final x in values.entries)
-            if (x.value.value != null)
-            x.value.value!
+            x.value.value
           ]
         ];
       }
@@ -270,12 +298,12 @@ sealed class BForeignTree {
       return data;
     }
 
+    final predicate = _compileFilters(filters);
     final result = <List<String>>[];
     for (final field in fields.entries) {
       for (final entry in field.value.entries) {
         final value = entry.value.value;
-        if (value == null) continue;
-        if (matches(value, filters)) result.add([table, field.key, entry.key]);
+        if (predicate(value)) result.add([table, field.key, entry.key]);
       }
     }
     return result;
@@ -283,15 +311,52 @@ sealed class BForeignTree {
 
   /// Returns `true` if [row] satisfies all [filters]
   static bool matches(Map<String, Object?> row, List<Filter> filters) {
-    for (final filter in filters) {
-      if (!_FilterEvaluator(filter.sql, row).evaluate()) return false;
-    }
-    return true;
+    return _compileFilters(filters)(row);
   }
 
+  static void save() async {
+    final path = await getApplicationCacheDirectory();
+    final file = File("${path.path}bforeigntree.json");
+    await file.writeAsString(jsonEncode(tree));
+  }
+
+  static void load() async {
+    final path = await getApplicationCacheDirectory();
+    final file = File("${path.path}bforeigntree.json");
+    if (await file.exists()) {
+      tree = jsonDecode(await file.readAsString());
+    } else {
+      logger.i("bforeigntree.json file does not exist. Starting off without cache");
+    }
+  }
 }
 
-/// Recursive descent evaluator for the SQL fragments generated by [Filter]
+/// A compiled filter: tests a single row
+typedef _RowPredicate = bool Function(Map<String, Object?> row);
+
+/// Compiles [filters] into a single predicate, combining them with `AND`
+/// as [DBTable._parseFilters] does for SQL. Each [Filter.sql] is parsed once.
+_RowPredicate _compileFilters(List<Filter> filters) {
+  final predicates = [
+    for (final filter in filters) _FilterCompiler(filter.sql).compile()
+  ];
+
+  return switch (predicates.length) {
+    0 => (_) => true,
+    1 => predicates.first,
+    _ => (row) {
+      for (final predicate in predicates) {
+        if (!predicate(row)) return false;
+      }
+      return true;
+    },
+  };
+}
+
+/// Recursive descent compiler for the SQL fragments generated by [Filter]
+///
+/// Parses the SQL once and builds a tree of closures ([_RowPredicate]),
+/// so evaluating a row doesn't involve any string parsing.
 ///
 /// Grammar:
 /// ```
@@ -301,17 +366,16 @@ sealed class BForeignTree {
 /// primary   := '(' expr ')' | predicate
 /// predicate := IDENT ( op literal | IS [NOT] NULL | IN '(' list ')' )
 /// ```
-class _FilterEvaluator {
+class _FilterCompiler {
   final String _src;
-  final Map<String, Object?> _row;
   int _pos = 0;
 
-  _FilterEvaluator(this._src, this._row);
+  _FilterCompiler(this._src);
 
-  bool evaluate() {
+  _RowPredicate compile() {
     _skipWs();
     // Filters without SQL (e.g. join, empty any) don't restrict anything
-    if (_atEnd) return true;
+    if (_atEnd) return (_) => true;
 
     final result = _parseOr();
     _skipWs();
@@ -361,36 +425,42 @@ class _FilterEvaluator {
       (c >= 0x61 && c <= 0x7A) || // a-z
       c == 0x5F;                  // _
 
-  bool _parseOr() {
+  _RowPredicate _parseOr() {
     var result = _parseAnd();
     while (_matchKeyword("OR")) {
+      final left = result;
       final right = _parseAnd();
-      result = result || right;
+      result = (row) => left(row) || right(row);
     }
     return result;
   }
 
-  bool _parseAnd() {
+  _RowPredicate _parseAnd() {
     var result = _parseNot();
     while (true) {
       if (_matchKeyword("AND")) {
+        final left = result;
         final right = _parseNot();
-        result = result && right;
+        result = (row) => left(row) && right(row);
       } else if (_matchKeyword("NOT")) {
-        final right = !_parseNot();
-        result = result && right;
+        final left = result;
+        final right = _parseNot();
+        result = (row) => left(row) && !right(row);
       } else {
         return result;
       }
     }
   }
 
-  bool _parseNot() {
-    if (_matchKeyword("NOT")) return !_parseNot();
+  _RowPredicate _parseNot() {
+    if (_matchKeyword("NOT")) {
+      final inner = _parseNot();
+      return (row) => !inner(row);
+    }
     return _parsePrimary();
   }
 
-  bool _parsePrimary() {
+  _RowPredicate _parsePrimary() {
     if (_matchChar("(")) {
       final result = _parseOr();
       _expectChar(")");
@@ -411,37 +481,47 @@ class _FilterEvaluator {
     return _src.substring(start, _pos);
   }
 
-  bool _parsePredicate() {
+  _RowPredicate _parsePredicate() {
     final fieldName = _parseIdentifier();
-    final fieldValue = _row[fieldName];
 
     if (_matchKeyword("IS")) {
       final negate = _matchKeyword("NOT");
       if (!_matchKeyword("NULL")) {
         throw FormatException("Expected NULL in filter", _src, _pos);
       }
-      return negate ? fieldValue != null : fieldValue == null;
+      return negate
+          ? (row) => row[fieldName] != null
+          : (row) => row[fieldName] == null;
     }
 
     if (_matchKeyword("IN")) {
       final values = _parseInList();
-      if (fieldValue == null) return false;
-      return values.any((value) => _equals(fieldValue, value));
+      return (row) {
+        final fieldValue = row[fieldName];
+        if (fieldValue == null) return false;
+        return values.any((value) => _equals(fieldValue, value));
+      };
     }
 
     final op = _parseOperator();
     final literal = _parseLiteral();
 
     // SQL semantics: any comparison with NULL is not true
-    if (fieldValue == null || literal == null) return false;
+    if (literal == null) return (_) => false;
 
-    return switch (op) {
-      "=" => _equals(fieldValue, literal),
-      "<" => _compare(fieldValue, literal) < 0,
-      "<=" => _compare(fieldValue, literal) <= 0,
-      ">" => _compare(fieldValue, literal) > 0,
-      ">=" => _compare(fieldValue, literal) >= 0,
+    final bool Function(Object fieldValue) test = switch (op) {
+      "=" => (v) => _equals(v, literal),
+      "<" => (v) => _compare(v, literal) < 0,
+      "<=" => (v) => _compare(v, literal) <= 0,
+      ">" => (v) => _compare(v, literal) > 0,
+      ">=" => (v) => _compare(v, literal) >= 0,
       _ => throw FormatException("Unsupported operator '$op' in filter", _src, _pos),
+    };
+
+    return (row) {
+      final fieldValue = row[fieldName];
+      if (fieldValue == null) return false;
+      return test(fieldValue);
     };
   }
 

@@ -161,6 +161,7 @@ sealed class DB {
 
     BForeignTree.populateTables();
     BTree.populateTables();
+    await BTree.populateEntries();
   }
 
   static Future<void> delete() async {
