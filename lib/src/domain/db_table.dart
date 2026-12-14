@@ -170,7 +170,7 @@ abstract class DBTable<T> {
     for (final value in values) {
 
       if (whereFunc != null) {
-        final model = await modelFromJson(value);
+        final model = await modelFromJson(await _decodeQuery(_encodeInserts(value)));
         if (!await whereFunc(model)) continue;
       }
 
@@ -377,7 +377,7 @@ abstract class DBTable<T> {
       for (final value in values) {
 
         if (whereFunc != null) {
-          final model = await modelFromJson(value);
+          final model = await modelFromJson(await _decodeQuery(_encodeInserts(value)));
           if (!await whereFunc(model)) continue;
         }
 
