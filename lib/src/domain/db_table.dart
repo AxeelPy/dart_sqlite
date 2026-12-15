@@ -341,36 +341,26 @@ abstract class DBTable<T> {
 
       if (field.isForeignKey) {
 
-        final bTreeRes = primary == null ? null : BForeignTree.getEntry(
-          [tableName, field.name, values[primary!.name].toString()],
-        );
+        
+        var ptrResult = await field.ptr!.resolveRawPointer(values[key]);
 
-        final Map<String, Object?>? foreignKeyValue;
-        if (bTreeRes != null) {
-          logger.i("Found pointer in BTree, using that");
-          foreignKeyValue = bTreeRes.value;
+        final Map<String, Object?>? value;
+        if (ptrResult != null) {
 
-        } else {
-          var ptrResult = await field.ptr!.resolveRawPointer(values[key]);
+          value = await field.ptr!.table._decodeQuery(ptrResult);
 
-          if (ptrResult != null) {
-
-            foreignKeyValue = await field.ptr!.table._decodeQuery(ptrResult);
-
-            if (primary != null) {
-              logger.i("Adding pointer to BTree");
-              BForeignTree.addEntry(
-                [tableName, field.name, values[primary!.name].toString()],
-                foreignKeyValue,
-                [field.ptr!.table.tableName, field.ptr!.attribute.name, ptrResult[field.ptr!.table.primary!.name].toString()]
-              );
-            }
-          } else {
-            foreignKeyValue = null;
+          if (primary != null) {
+            logger.i("Adding pointer to BTree");
+            BTree.addEntry(
+              field.ptr!.table,
+              value,
+            );
           }
+        } else {
+          value = null;
         }
 
-        values[field.foreignFieldName!] = foreignKeyValue;
+        values[field.foreignFieldName!] = value;
         values.remove(key);
       } else {
         values[key] = field.decoder(values[key]);

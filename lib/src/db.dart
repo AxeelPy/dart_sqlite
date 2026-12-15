@@ -159,7 +159,6 @@ sealed class DB {
       version: 1,
     );
 
-    BForeignTree.populateTables();
     BTree.populateTables();
     await BTree.populateEntries();
   }
@@ -167,7 +166,7 @@ sealed class DB {
   static Future<void> delete() async {
     logger.d("Deleting db at path ${_database.path}");
     await deleteDatabase(_database.path);
-    BForeignTree.wipe();
+    BTree.wipe();
   }
 
   static Future<void> reset() async {

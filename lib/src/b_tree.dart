@@ -16,28 +16,6 @@ class TreeEntry<T> {
   factory TreeEntry.fromJson(Map<String, Object?> json) => TreeEntry(json["value"] as Map<String, Object?>);
 }
 
-class TreeForeignEntry<T> extends TreeEntry<T> {
-  final List<List<String>> refs;
-  TreeForeignEntry(this.refs, super._value);
-
-  void addRef(List<String> ref) {
-    assert(ref.length == 3, "BTree reference has to have length of 3, table, field and field value respectively");
-
-    refs.add(ref);
-  }
-
-  void removeRef(List<String> ref) {
-    assert(ref.length == 3, "BTree reference has to have length of 3, table, field and field value respectively");
-
-    if (!refs.remove(ref)) throw Exception("Pointer $ref was not found");
-  }
-  
-  factory TreeForeignEntry.fromJson(Map<String, Object?> json) => TreeForeignEntry(
-    json["refs"] as List<List<String>>,
-    json["value"] as Map<String, Object?>
-  );
-}
-
 /// Parallel database in memory for quicker SELECT queries
 sealed class BTree {
   static Map<String, Map<int, TreeEntry>> tree = {};
@@ -49,6 +27,10 @@ sealed class BTree {
 
       tree[table.tableName] = {};
     }
+  }
+
+  static void wipe() {
+    tree = {};
   }
 
   static Future<void> populateEntries() async {
@@ -181,193 +163,6 @@ sealed class BTree {
   }
 }
 
-/// This table contains a reference from a table to a field, in a way to be easily queriable from the original table\
-/// If you are in Table A, and this table references Table B on idB, the tree is queriable as `tree[Table A]["idB"][id value]`
-sealed class BForeignTree {
-
-  ///```json
-  /// {
-  ///   "[table name]": {
-  ///     "[foreign field]": {
-  ///       "[entry primary key]": <TreeEntry>{
-  ///         "refs": [
-  ///           ["[table 1]", "[field 1]", "[entry id 1]"],
-  ///           ["[table 2]", "[field 2]", "[entry id 2]"],
-  ///         ]
-  ///       }
-  ///     }
-  ///   }
-  /// }
-  /// ```
-  static Map<String, Map<String, Map<String, TreeForeignEntry>>> tree = {};
-
-  /// Populates tables from [Tables.values]
-  static void populateTables() {
-    for (final table in Tables.values) {
-      tree[table.tableName] = {
-        for (final field in table.fields)
-        if (field.isForeignKey)
-        field.name: {}
-      };
-    }
-  }
-
-  static void addEntry(List<String> path, Map<String, Object?> value, [List<String> ref = const []]) {
-    assert(path.length == 3);
-
-    final entry = getField(path)[path.last];
-    if (entry != null) {
-      if (!entry.refs.contains(path)) {
-        entry.refs.add(path);
-      }
-    } else {
-      getField(path)[path.last] = TreeForeignEntry([ref], value);
-    }
-  }
-
-  static bool exists(DBTable table, DBTableField field, String entry) {
-    if (tree.containsKey(table.tableName)) {
-      if (tree[table.tableName]!.containsKey(field.name)) { 
-        return tree[table.tableName]![field.name]!.containsKey(entry);
-      }
-    }
-    return false;
-  }
-
-  /// Delete all BForeignTree entries
-  static void wipe() {
-    tree.clear();
-  }
-
-
-  static Map<String, TreeForeignEntry> getField(List<String> path) {
-    return tree[path.first]![path[1]]!;
-  }
-
-  static TreeForeignEntry? getEntry(List<String> path) {
-    if (tree.containsKey(path.first)) {
-      if (tree[path.first]!.containsKey(path[1])) {
-        if (tree[path.first]![path[1]]!.containsKey(path[2])) {
-          return tree[path.first]![path[1]]![path[2]];
-        }
-      }
-    }
-    return null;
-  }
-
-  static void removeWhere(DBTable table, List<Filter>? filters) {
-    final matches = where(table.tableName, filters ?? []);
-
-    for (final match in matches) {
-      tree[match[0]]![match[1]]!.remove(match[2]);
-    } 
-  }
-
-  static void updateWhere(DBTable table, Map<String, Object?> insertValue, List<Filter>? filters) {
-    final matches = where(table.tableName, filters ?? []);
-
-    for (final match in matches) {
-      if (tree[match[0]]![match[1]]!.containsKey(match[2])) {
-        tree[match[0]]![match[1]]![match[2]]!.assign(insertValue);
-      } else {
-        tree[match[0]]![match[1]]![match[2]] = TreeForeignEntry([], insertValue);
-      }
-    }
-  }
-
-  static List<Map<String, Object?>> findFieldReferences(String field) {
-    List<Map<String, Object?>> fields = [];
-    for (final table in Tables.values) {
-
-      if (tree[table.tableName]!.containsKey(field)) {
-        final values = tree[table.tableName]![field]!;
-        fields = [
-          ...fields, 
-          ...[
-            for (final x in values.entries)
-            x.value.value
-          ]
-        ];
-      }
-    }
-    return fields;
-  }
-
-  /// In-memory equivalent of a SQL `WHERE` clause over the BTree.
-  ///
-  /// Evaluates every [TreeForeignEntry] stored for [table] (across all of its foreign
-  /// fields) and returns the path (`[table, field, entry key]`) of each entry
-  /// whose [TreeForeignEntry.value] satisfies every filter in [filters]. Filters in
-  /// the list are combined with `AND`, as [DBTable._parseFilters] does for SQL.
-  ///
-  /// Each [Filter.sql] is parsed and evaluated against the entry value, so the
-  /// supported grammar is the one generated by [Filters]: `=`, `<`, `<=`, `>`,
-  /// `>=`, `IS NULL`, `IS NOT NULL`, `IN (...)`, `AND`, `OR`, `NOT` and
-  /// parentheses, with SQL precedence (`NOT` > `AND` > `OR`).
-  ///
-  /// Entries without a value are skipped. An empty filter list matches every
-  /// entry that has a value.
-  static List<List<String>> where(String table, List<Filter> filters) {
-    final fields = tree[table];
-    if (fields == null) return [];
-
-    if (filters.isEmpty) {
-      final List<List<String>> data = [];
-      for (final field in fields.entries) {
-        for (final entry in field.value.entries) {
-          data.add([table, field.key, entry.key]);
-        }
-      }
-      return data;
-    }
-
-    final predicate = _compileFilters(filters);
-    final result = <List<String>>[];
-    for (final field in fields.entries) {
-      for (final entry in field.value.entries) {
-        final value = entry.value.value;
-        if (predicate(value)) result.add([table, field.key, entry.key]);
-      }
-    }
-    return result;
-  }
-
-  /// Returns `true` if [row] satisfies all [filters]
-  static bool matches(Map<String, Object?> row, List<Filter> filters) {
-    return _compileFilters(filters)(row);
-  }
-
-  static void save() async {
-    final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}\\bforeigntree.json");
-    await file.writeAsString(
-        jsonEncode(
-        tree.map(
-          (k, v) => MapEntry(k, v.map(
-            (k, v) => MapEntry(k, v.map(
-              (k, v) => MapEntry(k, v.toJson())
-            ))
-          ))
-        )
-    ));
-  }
-
-  static void load() async {
-    final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}\\bforeigntree.json");
-    if (await file.exists()) {
-      tree = (jsonDecode(await file.readAsString()) as Map<String, Map<String, Map<String, Map<String, Object?>>>>).map(
-        (k, v) => MapEntry(k, v.map(
-          (key, value) => MapEntry(key, value.map(
-            (ke, va) => MapEntry(ke, TreeForeignEntry.fromJson(va))
-          ))
-        ))
-      );
-    } else {
-      logger.i("bforeigntree.json file does not exist. Starting off without cache");
-    }
-  }
-}
 
 /// A compiled filter: tests a single row
 typedef _RowPredicate = bool Function(Map<String, Object?> row);
