@@ -122,14 +122,53 @@ sealed class BTree {
     final matches = where(table.tableName, filters ?? []).toSet();
 
     tree[table.tableName]!.removeWhere((k, v) => matches.contains(k));
+
+    for (final currentTable in Tables.values) {
+      if (!tree.containsKey(currentTable.tableName)) continue;
+      // if (currentTable.primary == null) continue;
+
+      for (final field in currentTable.fields) {
+        if (field.isForeignKey && field.ptr!.table == table) {
+          for (final MapEntry(key: key, value: value) in Map.from(tree[currentTable.tableName]!).entries) {
+            if (matches.contains(value.value[field.ptr!.attribute.name])) {
+              logger.d("Removing foreign field $key from table ${currentTable.tableName}");
+              tree[currentTable.tableName]!.remove(key);
+            }
+          }
+        }
+      }
+    }
   }
 
   static void updateWhere(DBTable table, Map<String, Object?> insertValue, List<Filter>? filters) {
     if (table.primary == null) return;
     final matches = where(table.tableName, filters ?? []);
 
+    final oldIds = <dynamic>{};
     for (final match in matches) {
+      oldIds.add(tree[table.tableName]![match]!.value[table.primary!.name]);
       tree[table.tableName]![match]!.assign(insertValue);       
+    }
+
+    // ID wasn't changed, so references stay the same
+    if (oldIds.length == 1 && oldIds.first == insertValue[table.primary!.name]) return;
+
+    for (final currentTable in Tables.values) {
+      if (!tree.containsKey(currentTable.tableName)) continue;
+
+      for (final field in currentTable.fields) {
+        if (field.isForeignKey && field.ptr!.table == table) {
+          for (final MapEntry(key: key, value: value) in Map.from(tree[currentTable.tableName]!).entries) {
+            if (oldIds.contains(value.value[field.ptr!.attribute.name])) {
+              logger.d("Updating foreign field $key in table ${currentTable.tableName}");
+              tree[currentTable.tableName]![key]!.assign({
+                ...tree[currentTable.tableName]![key]!.value,
+                table.primary!.name: insertValue[table.primary!.name]
+              });
+            }
+          }
+        }
+      }
     }
   }
 
