@@ -10,7 +10,10 @@ class TreeEntry<T> {
     _value = value;
   }
 
-  
+  Map<String, Object> toJson() => {
+    "value": value.map((k,v) => MapEntry(k.toString(), Map.from(value)))
+  };
+  factory TreeEntry.fromJson(Map<String, Object?> json) => TreeEntry(json["value"] as Map<String, Object?>);
 }
 
 class TreeForeignEntry<T> extends TreeEntry<T> {
@@ -29,6 +32,10 @@ class TreeForeignEntry<T> extends TreeEntry<T> {
     if (!refs.remove(ref)) throw Exception("Pointer $ref was not found");
   }
   
+  factory TreeForeignEntry.fromJson(Map<String, Object?> json) => TreeForeignEntry(
+    json["refs"] as List<List<String>>,
+    json["value"] as Map<String, Object?>
+  );
 }
 
 /// Parallel database in memory for quicker SELECT queries
@@ -55,6 +62,8 @@ sealed class BTree {
     if (table.primary == null) return;
     final primary = table.primary!;
 
+    if (tree[table.tableName]!.containsKey(value[primary.name])) return;
+
     tree[table.tableName]!.addAll(
       {value[primary.name] as int: TreeEntry(value)}
     );
@@ -66,7 +75,8 @@ sealed class BTree {
     tree[table.tableName]!.addAll(
       {
         for (final value in values)
-        value[table.primary!.name] as int: TreeEntry(value)
+        if (!tree[table.tableName]!.containsKey(value[table.primary!.name]))
+        value[table.primary!.name] as int: TreeEntry(Map.from(value))
       }
     );
   }
@@ -143,15 +153,28 @@ sealed class BTree {
 
   static void save() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}\\btree.json");
-    await file.writeAsString(jsonEncode(tree));
+    final file = File("${path.path}/btree.json");
+    await file.writeAsString(
+        jsonEncode(
+        tree.map(
+          (k, v) => MapEntry(k, v.map(
+            (k, v) => MapEntry(k.toString(), v.toJson())
+          ))
+        )
+    ));
   }
 
   static void load() async {
     final path = await getApplicationCacheDirectory();
-    final file = File("${path.path}\\btree.json");
+    final file = File("${path.path}/btree.json");
     if (await file.exists()) {
-      tree = jsonDecode(await file.readAsString());
+      tree = (jsonDecode(await file.readAsString()) as Map<String, Map<String, Map<String, Object?>>>).map(
+        (k, v) => MapEntry(k, v.map(
+          (key, value) => MapEntry(
+            int.parse(key), TreeEntry.fromJson(value)
+          )
+        ))
+      );
     } else {
       logger.i("btree.json file does not exist. Starting off without cache");
     }
@@ -317,14 +340,29 @@ sealed class BForeignTree {
   static void save() async {
     final path = await getApplicationCacheDirectory();
     final file = File("${path.path}\\bforeigntree.json");
-    await file.writeAsString(jsonEncode(tree));
+    await file.writeAsString(
+        jsonEncode(
+        tree.map(
+          (k, v) => MapEntry(k, v.map(
+            (k, v) => MapEntry(k, v.map(
+              (k, v) => MapEntry(k, v.toJson())
+            ))
+          ))
+        )
+    ));
   }
 
   static void load() async {
     final path = await getApplicationCacheDirectory();
     final file = File("${path.path}\\bforeigntree.json");
     if (await file.exists()) {
-      tree = jsonDecode(await file.readAsString());
+      tree = (jsonDecode(await file.readAsString()) as Map<String, Map<String, Map<String, Map<String, Object?>>>>).map(
+        (k, v) => MapEntry(k, v.map(
+          (key, value) => MapEntry(key, value.map(
+            (ke, va) => MapEntry(ke, TreeForeignEntry.fromJson(va))
+          ))
+        ))
+      );
     } else {
       logger.i("bforeigntree.json file does not exist. Starting off without cache");
     }

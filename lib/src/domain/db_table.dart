@@ -479,7 +479,7 @@ abstract class DBTable<T> {
       // whereArgs: whereArgs,
       conflictAlgorithm: conflictAlgorithm,
     );
-    BTree.updateWhere(this, values, where);
+    BTree.updateWhere(this, insertValues, where);
     await _hook(sql, CRUD.update);
     
     return result;

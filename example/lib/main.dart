@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:dart_sqldb/dart_sqldb.dart';
 import 'package:example/database/domain/driver.dart';
 import 'package:example/database/domain/municipality.dart';
@@ -51,7 +53,7 @@ enum Show { people, drivers, none }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
   Tables.registerTables([
     iMunicipality,
     iDriver,
@@ -129,6 +131,28 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
             ElevatedButton(
               onPressed: () async {
+                await iPerson.delete(
+                  where: [
+                    iPerson.id.equalTo(Random().nextInt(10) + 1)
+                  ]
+                );
+              },
+              child: Text("Rem 1 person"),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final person = mockPeople[Random().nextInt(mockPeople.length)];
+                await iPerson.update(
+                  person.copyWith(name: "${person.name}<- this guys").toJson(),
+                  where: [
+                    iPerson.id.equalTo(person.id)
+                  ]
+                );
+              },
+              child: Text("Update 1 person"),
+            ),
+            ElevatedButton(
+              onPressed: () async {
                 for (final driver in mockDrivers) {
                   await iDriver.insert(driver.toJson());
                 }
@@ -155,19 +179,6 @@ class _MyHomePageState extends State<MyHomePage> {
             ),
             ElevatedButton(
               onPressed: () async {
-                // final bEntries = [for (final x in List.generate(10, (i) => i)) {'idB': x} ];
-                // await BTable().bulkInsert(
-                //   bEntries
-                // );
-                // await ATable().bulkInsert(
-                //   [for (final x in List.generate(10, (i) => i)) {'idA': x, 'bValue': B(x)} ]
-                // );
-                // await AandBTable().bulkInsert(
-                //   [for (final x in List.generate(10, (i) => i)) {
-                //     'aValue': A(x),
-                //     'bValue': B(x),
-                //   } ]
-                // );
                 final tree = BTree.tree;
                 print(tree);
               },
