@@ -47,7 +47,7 @@ sealed class BTree {
     if (tree[table.tableName]!.containsKey(value[primary.name])) return;
 
     tree[table.tableName]!.addAll(
-      {value[primary.name] as int: TreeEntry(value)}
+      {value[primary.name] as int? ?? (value[primary.foreignFieldName!] as Map<String, Object?>)[primary.name] as int: TreeEntry(value)}
     );
   }
 

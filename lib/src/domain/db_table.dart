@@ -250,11 +250,12 @@ abstract class DBTable<T> {
       if (values[key] == null || values[key] is int) continue;
 
       Map<String, Object?> valueMap = field.fkEncoder(values[key]);
-
-      final ptrExists = BTree.exists(field.ptr!.table, valueMap[field.ptr!.attribute.name] as int);
-      if (ptrExists) continue;
-
       values[key] = field.ptr!.table._encodeInserts(valueMap);
+
+      final ptrExists = BTree.exists(field.ptr!.table, 
+        (valueMap[field.ptr!.attribute.name] ?? (valueMap[field.ptr!.attribute.foreignFieldName!] as Map)[field.ptr!.attribute.name]) as int
+      );
+      if (ptrExists) continue;
 
       try {
         final nextPath = _circularDependencyCheck(values[key] as Map<String, Object?>);
@@ -349,11 +350,11 @@ abstract class DBTable<T> {
 
           value = await field.ptr!.table._decodeQuery(ptrResult);
 
-          if (primary != null) {
+          if (primary != null && !BTree.exists(field.ptr!.table, ptrResult[field.ptr!.attribute.name] as int)) {
             logger.i("Adding pointer to BTree");
             BTree.addEntry(
               field.ptr!.table,
-              value,
+              field.ptr!.table._encodeInserts(value),
             );
           }
         } else {
@@ -436,12 +437,18 @@ abstract class DBTable<T> {
 
       final updateBatch = DB.database.batch();
       for (var i = 0; i < results.length; i++) {
-        if (results[i] is! DatabaseException) continue;
+        if (results[i] is! DatabaseException) {
+          BTree.addEntry(this, insertObjects[i]);
+          continue;
+        }
         
-        updateBatch.update(tableName, insertObjects[i], 
-        where: _parseFilters([
+        final filter = [
           targetField.equalTo(insertObjects[i][targetField.name])
-        ]));
+        ];
+
+        BTree.updateWhere(this, insertObjects[i], filter);
+        updateBatch.update(tableName, insertObjects[i], 
+        where: _parseFilters(filter));
       }
 
       await updateBatch.commit(noResult: true, continueOnError: true);
