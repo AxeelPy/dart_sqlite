@@ -123,6 +123,23 @@ sealed class BTree {
 
     tree[table.tableName]!.removeWhere((k, v) => matches.contains(k));
 
+    void searchAndDeleteKey(DBTable originTable, dynamic keyToDelete) {
+      for (final currentTable in Tables.values) {
+        if (!tree.containsKey(originTable.tableName)) continue;
+
+        for (final field in currentTable.fields) {
+          if (field.isForeignKey && field.ptr!.table == originTable) {
+            for (final MapEntry(key: key, value: value) in Map.from(tree[currentTable.tableName]!).entries) {
+              if (keyToDelete == value.value[field.name]) {
+                logger.d("${table.tableName} | Removing foreign field $key from table ${currentTable.tableName}");
+                tree[currentTable.tableName]!.remove(key);
+              }
+            }
+          }
+        }
+      }
+    }
+
     for (final currentTable in Tables.values) {
       if (!tree.containsKey(currentTable.tableName)) continue;
       // if (currentTable.primary == null) continue;
@@ -133,7 +150,7 @@ sealed class BTree {
             if (matches.contains(value.value[field.ptr!.attribute.name])) {
               logger.d("${table.tableName} | Removing foreign field $key from table ${currentTable.tableName}");
               tree[currentTable.tableName]!.remove(key);
-              removeWhere(currentTable, filters);
+              searchAndDeleteKey(currentTable, key);
             }
           }
         }
