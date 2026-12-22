@@ -131,8 +131,9 @@ sealed class BTree {
         if (field.isForeignKey && field.ptr!.table == table) {
           for (final MapEntry(key: key, value: value) in Map.from(tree[currentTable.tableName]!).entries) {
             if (matches.contains(value.value[field.ptr!.attribute.name])) {
-              logger.d("Removing foreign field $key from table ${currentTable.tableName}");
+              logger.d("${table.tableName} | Removing foreign field $key from table ${currentTable.tableName}");
               tree[currentTable.tableName]!.remove(key);
+              removeWhere(currentTable, filters);
             }
           }
         }
@@ -160,7 +161,7 @@ sealed class BTree {
         if (field.isForeignKey && field.ptr!.table == table) {
           for (final MapEntry(key: key, value: value) in Map.from(tree[currentTable.tableName]!).entries) {
             if (oldIds.contains(value.value[field.ptr!.attribute.name])) {
-              logger.d("Updating foreign field $key in table ${currentTable.tableName}");
+              logger.d("${table.tableName} | Updating foreign field $key in table ${currentTable.tableName}");
               tree[currentTable.tableName]![key]!.assign({
                 ...tree[currentTable.tableName]![key]!.value,
                 table.primary!.name: insertValue[table.primary!.name]
