@@ -1,6 +1,7 @@
 // ignore_for_file: non_constant_identifier_names
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:dart_sqldb/src/domain/db_rgy_entry.dart';
@@ -18,5 +19,6 @@ part 'src/domain/db_exceptions.dart';
 part 'src/db.dart';
 part 'src/db_registry.dart';
 part 'src/b_tree.dart';
+part 'src/devtools.dart';
 
 part 'tables.dart';

@@ -161,6 +161,7 @@ sealed class DB {
 
     BTree.populateTables();
     await BTree.populateEntries();
+    _DevTools.register();
   }
 
   static Future<void> delete() async {
