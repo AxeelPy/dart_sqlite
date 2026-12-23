@@ -165,7 +165,8 @@ sealed class BTree {
     final oldIds = <dynamic>{};
     for (final match in matches) {
       oldIds.add(tree[table.tableName]![match]!.value[table.primary!.name]);
-      tree[table.tableName]![match]!.assign(insertValue);       
+      tree[table.tableName]!.remove(match);
+      tree[table.tableName]![insertValue[table.primary!.name] as int] = TreeEntry(insertValue);
     }
 
     // ID wasn't changed, so references stay the same
